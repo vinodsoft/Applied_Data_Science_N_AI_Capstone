@@ -1,0 +1,48 @@
+import { LogInIcon, LogOutIcon, ScaleIcon } from 'lucide-react';
+import { UploadDocumentForm } from './UploadDocumentForm';
+import { Button } from './ui/button';
+
+interface HeaderProps {
+  currentView: 'workspace' | 'dashboard';
+  onLoginClick: () => void;
+  onLogout: () => void;
+}
+
+export function Header({ currentView, onLoginClick, onLogout }: HeaderProps) {
+  return (
+    <header className="z-30 flex h-10 shrink-0 items-center justify-between border-b border-slate-200 bg-white px-5">
+      <div className="flex flex-row items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <span> <ScaleIcon /> </span>
+          <span className="text-xl font-bold tracking-tight text-black">Legal AI Assistant</span>
+        </div>
+      </div>
+      <div className="flex items-center gap-2">
+        {currentView === 'workspace' ? (
+          <>
+            <UploadDocumentForm />
+            <Button
+              type="button"
+              size="icon"
+              aria-label="Login"
+              title="Login"
+              onClick={onLoginClick}
+            >
+              <LogInIcon />
+            </Button>
+          </>
+        ) : (
+          <Button
+            type="button"
+            size="icon"
+            aria-label="Logout"
+            title="Logout"
+            onClick={onLogout}
+          >
+            <LogOutIcon />
+          </Button>
+        )}
+      </div>
+    </header>
+  );
+}

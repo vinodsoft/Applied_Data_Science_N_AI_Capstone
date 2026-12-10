@@ -1,0 +1,401 @@
+import datetime
+import hashlib
+import hmac
+import os
+import secrets
+import sqlite3
+import time
+from typing import Dict, Any, List
+from uuid import NAMESPACE_URL, uuid5
+
+class DataManager:
+    def __init__(self, DB_PATH):
+        self.sql_conn = sqlite3.connect(DB_PATH, check_same_thread=False)
+        self.sql_conn.row_factory = sqlite3.Row
+        self.cursor = self.sql_conn.cursor()
+        self._init_sqlite_tables()
+        
+    def _init_sqlite_tables(self):
+        """Creates the session and metadata schema if they do not exist."""
+        
+        self.cursor.execute('''
+            CREATE TABLE IF NOT EXISTS user_sessions (
+                session_id TEXT PRIMARY KEY,
+                ip_address TEXT,
+                browser_agent TEXT,
+                ai_model VARCHAR(255),
+                created_at REAL
+            )
+        ''')
+        
+        self.cursor.execute('''
+            CREATE TABLE IF NOT EXISTS doc_metadata (
+                document_id TEXT PRIMARY KEY,
+                session_id TEXT,
+                original_name TEXT,
+                file_name TEXT,
+                file_size_bytes INTEGER,
+                file_path TEXT,
+                collection_name TEXT,
+                pages_count INTEGER,
+                timestamp REAL,
+                FOREIGN KEY (session_id) REFERENCES user_sessions(session_id)
+            )
+        ''')
+        
+        self.cursor.execute('''
+            CREATE TABLE IF NOT EXISTS admin_users (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                username TEXT NOT NULL UNIQUE,
+                password_hash TEXT NOT NULL,
+                name TEXT,
+                token TEXT DEFAULT NULL,
+                token_expire_at TEXT DEFAULT NULL,
+                created_at REAL NOT NULL
+            )
+        ''')
+
+        self.cursor.execute("PRAGMA table_info(admin_users)")
+        existing_columns = {row["name"] for row in self.cursor.fetchall()}
+        for column, definition in (
+            ("name", "TEXT"),
+            ("token", "TEXT DEFAULT NULL"),
+            ("token_expire_at", "TEXT DEFAULT NULL"),
+        ):
+            if column not in existing_columns:
+                self.cursor.execute(
+                    f"ALTER TABLE admin_users ADD COLUMN {column} {definition}"
+                )
+
+        self.cursor.execute(
+            "SELECT id FROM admin_users WHERE username = ?",
+            ("admin",)
+        )
+        if self.cursor.fetchone() is None:
+            password_hash = self.hash_password("Admin@123")
+            self.cursor.execute(
+                "INSERT INTO admin_users (username, password_hash, name, token, token_expire_at, created_at) VALUES (?, ?, ?, NULL, NULL, ?)",
+                ("admin", password_hash, "Admin", time.time())
+            )
+        else:
+            self.cursor.execute(
+                "UPDATE admin_users SET name = 'Admin' WHERE username = 'admin' AND (name IS NULL OR name = '')"
+            )
+
+        self.cursor.execute('''
+            CREATE TABLE IF NOT EXISTS contract_chunks (
+                document_id TEXT NOT NULL,
+                chunk_id TEXT NOT NULL,
+                parent_chunk_id TEXT,
+                chunk_type TEXT NOT NULL,
+                number TEXT,
+                title TEXT,
+                content TEXT NOT NULL,
+                page_start INTEGER,
+                page_end INTEGER,
+                hierarchy_path TEXT,
+                PRIMARY KEY (document_id, chunk_id),
+                FOREIGN KEY (document_id, parent_chunk_id)
+                    REFERENCES contract_chunks(document_id, chunk_id)
+            )
+        ''')
+        
+        self.sql_conn.commit()
+
+    @staticmethod
+    def hash_password(password: str) -> str:
+        """Hashes a password using PBKDF2-SHA256 with a random salt."""
+        salt = os.urandom(16)
+        digest = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, 600_000)
+        return f"pbkdf2_sha256$600000${salt.hex()}${digest.hex()}"
+
+    @staticmethod
+    def verify_password(password: str, password_hash: str) -> bool:
+        """Verifies a password against a stored PBKDF2-SHA256 hash."""
+        try:
+            algorithm, iterations, salt_hex, digest_hex = password_hash.split("$", 3)
+            if algorithm != "pbkdf2_sha256":
+                return False
+            digest = hashlib.pbkdf2_hmac(
+                "sha256",
+                password.encode("utf-8"),
+                bytes.fromhex(salt_hex),
+                int(iterations),
+            )
+            return hmac.compare_digest(digest.hex(), digest_hex)
+        except (ValueError, TypeError):
+            return False
+
+    def authenticate_admin(self, username: str, password: str):
+        """Authenticates an admin and returns a public user record on success."""
+        self.cursor.execute(
+            "SELECT id, username, password_hash, name, created_at FROM admin_users WHERE username = ?",
+            (username,),
+        )
+        row = self.cursor.fetchone()
+        if row is None or not self.verify_password(password, row["password_hash"]):
+            return None
+        return {
+            "id": row["id"],
+            "username": row["username"],
+            "name": row["name"] if row["name"] else "Admin",
+            "created_at": row["created_at"],
+        }
+
+    def create_admin_login_token(self, admin_id: int):
+        """Creates a one-hour login token and updates the admin record."""
+        token = secrets.token_urlsafe(48)
+        expires_at = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(hours=1)
+        expires_at_text = expires_at.isoformat()
+        self.cursor.execute(
+            "UPDATE admin_users SET token = ?, token_expire_at = ? WHERE id = ?",
+            (token, expires_at_text, admin_id),
+        )
+        self.sql_conn.commit()
+        return token, expires_at_text
+
+    def logout_admin(self, token: str) -> bool:
+        """Clears the login token and expiry for the matching admin."""
+        if not token:
+            return False
+        self.cursor.execute(
+            "UPDATE admin_users SET token = NULL, token_expire_at = NULL WHERE token = ?",
+            (token,),
+        )
+        self.sql_conn.commit()
+        return self.cursor.rowcount > 0
+
+    def get_admin_by_token(self, token: str):
+        """Return an active admin for a valid, unexpired login token."""
+        if not token:
+            return None
+        self.cursor.execute(
+            """
+            SELECT id, username, name
+            FROM admin_users
+            WHERE token = ? AND token_expire_at IS NOT NULL
+              AND datetime(token_expire_at) > datetime('now')
+            """,
+            (token,),
+        )
+        row = self.cursor.fetchone()
+        if row is None:
+            return None
+        return {
+            "id": row["id"],
+            "username": row["username"],
+            "name": row["name"],
+        }
+
+    def get_or_create_session(self, ip_address: str, user_agent: str):
+        """Generates or retrieves a unique SHA-256 session hash based on client fingerprint."""
+        
+        raw_str = f"{ip_address}-{user_agent}"
+        session_id = hashlib.sha256(raw_str.encode('utf-8')).hexdigest()
+        
+        self.cursor.execute(
+            "INSERT OR IGNORE INTO user_sessions (session_id, ip_address, browser_agent, created_at) VALUES (?, ?, ?, ?)",
+            (session_id, ip_address, user_agent, time.time())
+        )
+        self.sql_conn.commit()
+        return session_id
+    
+    def get_session_model(self, session_id: str):
+        """Retrieves the AI model associated with a session."""
+        
+        self.cursor.execute(
+            "SELECT ai_model FROM user_sessions WHERE session_id = ?",
+            (session_id,)
+        )
+        row = self.cursor.fetchone()
+        return row["ai_model"] if row else None
+    
+    def update_session_model(self, session_id: str, ai_model: str):
+        """Updates the AI model associated with a session."""
+        
+        self.cursor.execute(
+            "UPDATE user_sessions SET ai_model = ? WHERE session_id = ?",
+            (ai_model, session_id)
+        )
+        self.sql_conn.commit()
+        
+    def generate_document_id(self, filename: str):
+        """Generates a unique document ID based on the filename and current timestamp."""
+        return str(uuid5(NAMESPACE_URL, f"{filename}-{time.time()}"))
+    
+    def register_document(self, session_id: str, document_id:str, original_name: str, file_size: int, file_path: str, file_name: str, collection_name: str, pages_count:int):
+        """Logs file metadata to SQLite and returns a tracking document_id."""       
+        
+        self.cursor.execute('''
+            INSERT INTO doc_metadata (document_id, session_id, original_name, file_size_bytes, file_path, file_name, collection_name, pages_count, timestamp)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ''', (document_id, session_id, original_name, file_size, file_path, file_name, collection_name, pages_count, time.time()))
+        self.sql_conn.commit()        
+        return document_id
+
+    def get_documents_by_session(self, session_id: str, collection_name: str = None): # -> List[Dict[str, Any]]
+        """Retrieves all tracked document files for an isolated session, optionally filtered by collection name."""
+        
+        if collection_name:
+            self.cursor.execute("SELECT * FROM doc_metadata WHERE session_id = ? AND collection_name = ?", (session_id, collection_name))
+        else:
+            self.cursor.execute("SELECT * FROM doc_metadata WHERE session_id = ?", (session_id,))
+        rows = self.cursor.fetchall()
+        return [dict(row) for row in rows]
+
+    def get_document(self, document_id:str):
+        """Retrieves document by document_id."""
+        self.cursor.execute("SELECT * FROM doc_metadata WHERE document_id = ?", (document_id,))
+        rows = self.cursor.fetchone()
+        return dict(rows)
+    
+    def get_user_session_count(self) : 
+        """Retrieves count of visitors"""
+        self.cursor.execute("SELECT COUNT(*) AS total_sessions  FROM user_sessions")
+        rows = self.cursor.fetchone()
+        dicr = dict(rows)
+        return dicr.get('total_sessions')
+
+    def get_user_sessions(self, page_number: int, limit: int):
+        """Returns a paginated list of user sessions ordered by creation time."""
+        offset = (page_number - 1) * limit
+        self.cursor.execute("SELECT COUNT(*) AS total_sessions FROM user_sessions")
+        total = dict(self.cursor.fetchone()).get("total_sessions", 0)
+        self.cursor.execute(
+            """
+            SELECT session_id, ip_address, browser_agent, ai_model,
+                   strftime('%d-%m-%Y %H:%M:%S', created_at, 'unixepoch', 'localtime') AS created_at
+            FROM user_sessions
+            ORDER BY created_at DESC
+            LIMIT ? OFFSET ?
+            """,
+            (limit, offset),
+        )
+        rows = [dict(row) for row in self.cursor.fetchall()]
+        return {"total": total, "rows": rows}
+    
+    def get_user_upload_count(self) : 
+        """Retrieves count of uploaded documents"""
+        self.cursor.execute("SELECT COUNT(*) AS total_uploads  FROM doc_metadata")
+        rows = self.cursor.fetchone()
+        dicr = dict(rows)
+        return dicr.get('total_uploads')
+    
+    def get_admin_user_count(self) : 
+        """Retrieves count of admin users"""
+        self.cursor.execute("SELECT COUNT(*) AS total_users  FROM admin_users")
+        rows = self.cursor.fetchone()
+        dicr = dict(rows)
+        return dicr.get('total_users')
+
+    def get_contracts(self, page_number: int, limit: int):
+        """Returns paginated document metadata without internal file paths."""
+        offset = (page_number - 1) * limit
+        self.cursor.execute("SELECT COUNT(*) AS total_contracts FROM doc_metadata")
+        total = dict(self.cursor.fetchone()).get("total_contracts", 0)
+        self.cursor.execute(
+            """
+            SELECT document_id, session_id, original_name, file_size_bytes,
+                   file_name, collection_name, pages_count,
+                   strftime('%d-%m-%Y %H:%M:%S', timestamp, 'unixepoch', 'localtime') AS timestamp
+            FROM doc_metadata
+            ORDER BY timestamp DESC
+            LIMIT ? OFFSET ?
+            """,
+            (limit, offset),
+        )
+        rows = [dict(row) for row in self.cursor.fetchall()]
+        return {"total": total, "rows": rows}
+
+    def create_admin_user(self, name: str, username: str, password: str):
+        """Creates an admin user and returns its public record."""
+        password_hash = self.hash_password(password)
+        try:
+            self.cursor.execute(
+                """
+                INSERT INTO admin_users
+                    (username, password_hash, name, token, token_expire_at, created_at)
+                VALUES (?, ?, ?, NULL, NULL, ?)
+                """,
+                (username, password_hash, name, time.time()),
+            )
+            self.sql_conn.commit()
+        except sqlite3.IntegrityError:
+            self.sql_conn.rollback()
+            return None
+
+        admin_id = self.cursor.lastrowid
+        self.cursor.execute(
+            """
+            SELECT id, username, name,
+                   strftime('%d-%m-%Y %H:%M:%S', created_at, 'unixepoch', 'localtime') AS created_at
+            FROM admin_users
+            WHERE id = ?
+            """,
+            (admin_id,),
+        )
+        row = self.cursor.fetchone()
+        return dict(row) if row is not None else None
+
+    def update_admin_user(self, admin_id: int, name: str, username: str, password: str = None):
+        """Updates an admin user, optionally replacing its password."""
+        self.cursor.execute(
+            "SELECT id, password_hash FROM admin_users WHERE id = ?",
+            (admin_id,),
+        )
+        existing = self.cursor.fetchone()
+        if existing is None:
+            return "not_found"
+
+        existing_password_hash = existing["password_hash"]
+        if not existing_password_hash:
+            if not isinstance(password, str) or not password.strip():
+                return "password_required"
+
+        try:
+            if isinstance(password, str) and password.strip():
+                password_hash = self.hash_password(password)
+                self.cursor.execute(
+                    "UPDATE admin_users SET name = ?, username = ?, password_hash = ? WHERE id = ?",
+                    (name, username, password_hash, admin_id),
+                )
+            else:
+                self.cursor.execute(
+                    "UPDATE admin_users SET name = ?, username = ? WHERE id = ?",
+                    (name, username, admin_id),
+                )
+            self.sql_conn.commit()
+        except sqlite3.IntegrityError:
+            self.sql_conn.rollback()
+            return "username_exists"
+
+        self.cursor.execute(
+            """
+            SELECT id, username, name,
+                   strftime('%d-%m-%Y %H:%M:%S', created_at, 'unixepoch', 'localtime') AS created_at
+            FROM admin_users
+            WHERE id = ?
+            """,
+            (admin_id,),
+        )
+        row = self.cursor.fetchone()
+        return dict(row) if row is not None else None
+
+    def get_admin_users(self, page_number: int, limit: int):
+        """Returns paginated admin records without authentication secrets."""
+        offset = (page_number - 1) * limit
+        self.cursor.execute("SELECT COUNT(*) AS total_users FROM admin_users")
+        total = dict(self.cursor.fetchone()).get("total_users", 0)
+        self.cursor.execute(
+            """
+            SELECT id, username, name,
+                   strftime('%d-%m-%Y %H:%M:%S', created_at, 'unixepoch', 'localtime') AS created_at
+            FROM admin_users
+            ORDER BY created_at DESC
+            LIMIT ? OFFSET ?
+            """,
+            (limit, offset),
+        )
+        rows = [dict(row) for row in self.cursor.fetchall()]
+        return {"total": total, "rows": rows}
+        
