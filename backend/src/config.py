@@ -20,11 +20,10 @@ class Settings:
     OLLAMA_BASE_URL: str =  os.getenv("OLLAMA_BASE_URL", "http://localhost:11434/v1")
     OLLAMA_API_KEY : str = os.getenv("OLLAMA_API_KEY", "ollama")
     OLLAMA_DEFAULT_MODEL = os.getenv("OLLAMA_DEFAULT_MODEL")
-    OLLAMA_EMBEDDING_MODEL = os.getenv("OLLAMA_EMBEDDING_MODEL", "bge-m3:latest")
+    EMBEDDING_MODEL = os.getenv("EMBEDDING_MODEL", "BAAI/bge-m3")
     GROQ_BASE_URL = os.getenv("GROQ_BASE_URL")
     GROQ_API_KEY = os.getenv("GROQ_API_KEY")
     GROQ_DEFAULT_MODEL = os.getenv("GROQ_DEFAULT_MODEL")
-    GROQ_EMBEDDING_MODEL = os.getenv("GROQ_EMBEDDING_MODEL", "openai/bge-20b")
 
     MAX_CONVERSATION_HISTORY = os.getenv("MAX_CONVERSATION_HISTORY", 6)
     LLM_PROVIDER = os.getenv("LLM_PROVIDER", "hybrid") 

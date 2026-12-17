@@ -2,16 +2,17 @@ import json
 import os
 import numpy as np
 import re
+import time
 import urllib.request
-from pathlib import Path
 from uuid import NAMESPACE_URL, uuid5
 from src.logger import getLogger
 import pymupdf
-from src.config import SOURCE_CONFIG, settings
+from src.config import settings
 from src.vectordb import collection_exists, save_points, create_collection, delete_collection, get_db_client
 from src.chunker import get_chunks
 from qdrant_client.models import PointStruct
 from llm import LLMManager
+from src.embedding_manager import embeddingManager
 
 logger = getLogger(__name__, "ingestion.log")
 
@@ -90,22 +91,20 @@ def _download_source(source: dict):
     return target_path
 
 
-def collect_documents():
-    """Downloads and chunks legal sources declared in source.json."""
+def collect_documents(sources: list[dict]):
+    """Download and chunk the supplied knowledge sources."""
     
     report = { "processed_files": 0, "total_chunks": 0, "sources": [] }
     
-    logger.info("Starting ingestion pipeline for %d sources", len(SOURCE_CONFIG or []))
+    logger.info("Starting ingestion pipeline for %d sources", len(sources))
 
-    for source in SOURCE_CONFIG or []:
+    for source in sources:
         if not isinstance(source, dict):
-            logger.warning("Skipping non-dictionary source entry: %r", source)
-            continue
+            raise ValueError(f"Knowledge source must be an object: {source!r}")
 
         source_name = (source.get("name") or "").strip()
-        if not source_name:
-            logger.warning("Skipping source entry with missing name: %r", source)
-            continue
+        if not source_name or not source.get("document_id"):
+            raise ValueError(f"Knowledge source is missing its name or document ID: {source!r}")
 
         doc_type = _document_type_folder(str(source.get("document_type", "Act")))
         logger.info("Processing source '%s' in category '%s'", source_name, doc_type)
@@ -120,17 +119,17 @@ def collect_documents():
         else:
             source_path = _download_source(source)
             if source_path is None or not source_path.exists():
-                logger.warning("Skipping source '%s' because download failed or file is missing", source_name)
-                continue
+                raise RuntimeError(f"Unable to download knowledge source '{source_name}'.")
             try:
-                doc = pymupdf.open(str(source_path))
+                with pymupdf.open(str(source_path)):
+                    pass
             except Exception as exc:
                 logger.exception("Failed to open PDF for source '%s' at %s", source_name, source_path)
-                continue
+                raise RuntimeError(f"Unable to open knowledge source '{source_name}'.") from exc
 
             output_file.parent.mkdir(parents=True, exist_ok=True)
             
-            all_chunks = get_chunks(source, str(source_path), source.get("start_section_no"), source.get("end_section_no"))
+            all_chunks = get_chunks(source, str(source_path), int(source.get("start_section_no")) , int(source.get("end_section_no")))
             
             with open(output_file, "w", encoding="utf-8") as f:
                 json.dump(all_chunks, f, indent=2, ensure_ascii=False)
@@ -140,6 +139,7 @@ def collect_documents():
         report["processed_files"] += 1
         report["total_chunks"] += len(all_chunks)
         report["sources"].append({
+            "source_id": source.get("source_id"),
             "name": source_name,
             "document_type": doc_type,
             "file": str(source_path),
@@ -153,7 +153,7 @@ def collect_documents():
     logger.info("Ingestion pipeline finished. Total processed files: %d, total chunks: %d", report["processed_files"], report["total_chunks"])
     return report
 
-def create_embeddings(sources: list):
+def create_embeddings(sources: list, progress_callback=None):
     """Creates embeddings for all processed chunks."""
     
     logger.info("Received %d sources for embedding", len(sources))
@@ -190,9 +190,19 @@ def create_embeddings(sources: list):
             
             logger.info("Encoding chunk %d/%d for source '%s' (chunk_id=%s)", index, total_chunks, data["name"], chunk_id)
             
-            chunk["embedding"] = llmManager.get_embedding(chunk.get("text"))
+            chunk["embedding"] = embeddingManager.create_embedding(chunk.get("text"))
             
             logger.info("Finished encoding chunk %d/%d for source '%s' (chunk_id=%s)",index,total_chunks,data["name"],chunk_id)
+            if progress_callback is not None:
+                progress_callback({
+                    "type": "progress",
+                    "stage": "embedding",
+                    "document_id": chunk.get("document_id"),
+                    "message": (
+                        f"Embedded chunk {index}/{total_chunks} for "
+                        f"{data['name']} ({chunk_id})."
+                    ),
+                })
 
         with open(embedding_file, "w", encoding="utf-8") as f:
             json.dump(chunks, f, indent=2, ensure_ascii=False, cls=NumpyEncoder)
@@ -241,14 +251,17 @@ def create_points(chunks: list, source_name: str = ""):
     logger.info("Point creation finished. Total points created: %d", len(points))
     return points
 
-def save_vectors(sources: list):
-    """Saves all embeddings to the vector database."""
+def save_vectors(sources: list, recreate_collection: bool = True):
+    """Saves embeddings to the knowledge-base vector collection."""
     
     logger.info("Starting vectorization pipeline for %d sources", len(sources))
         
-    if collection_exists(settings.DB_COLLECTION_NAME):
-        delete_collection(settings.DB_COLLECTION_NAME)
-    create_collection(settings.DB_COLLECTION_NAME, vector_size=1024) 
+    if recreate_collection:
+        if collection_exists(settings.DB_COLLECTION_NAME):
+            delete_collection(settings.DB_COLLECTION_NAME)
+        create_collection(settings.DB_COLLECTION_NAME, vector_size=1024)
+    elif not collection_exists(settings.DB_COLLECTION_NAME):
+        create_collection(settings.DB_COLLECTION_NAME, vector_size=1024)
     
     for data in sources:
         embedding_file = data.get("embedding_file")
@@ -270,8 +283,164 @@ def save_vectors(sources: list):
     logger.info("Finished vectorization pipeline. Total sources processed: %d", len(sources))
     return sources
 
-def run_ingestion_pipeline():    
-    report  = collect_documents()
-    sources = create_embeddings(report['sources'])    
-    sources = save_vectors(sources)
-    return sources
+def clear_knowledgebase_artifacts():
+    """Remove generated knowledge-base JSON artifacts and its vector collection."""
+    for directory, suffixes in (
+        (settings.PROCESSED_DIR, ("_processed.json", "_embedding.json")),
+        (settings.EMBEDDING_DIR, ("_embedding.json",)),
+    ):
+        for suffix in suffixes:
+            for artifact in directory.rglob(f"*{suffix}"):
+                artifact.unlink()
+
+    if collection_exists(settings.DB_COLLECTION_NAME):
+        delete_collection(settings.DB_COLLECTION_NAME)
+
+
+def run_ingestion_pipeline(data_manager, progress_callback=None):
+    """Rebuild the knowledge base from source metadata stored in SQLite."""
+    def report_progress(event: dict):
+        if progress_callback is not None:
+            progress_callback(event)
+
+    data_manager.reset_knowledge_source_ingestion()
+    report_progress({
+        "type": "progress",
+        "stage": "metadata",
+        "refresh_table": True,
+        "message": "Knowledge-source statuses reset.",
+    })
+    report_progress({
+        "type": "progress",
+        "stage": "cleanup",
+        "message": "Clearing existing knowledge-base artifacts and vectors.",
+    })
+    clear_knowledgebase_artifacts()
+    sources = data_manager.get_knowledge_sources_for_ingestion()
+
+    processed_count = 0
+    failed_count = 0
+    for source_index, source in enumerate(sources, start=1):
+        source_id = source["source_id"]
+        source_name = source.get("name") or source.get("doc_id") or source_id
+        data_manager.update_knowledge_source_ingestion(
+            source_id,
+            created_at=time.time(),
+            onboard_status="Pending",
+        )
+        report_progress({
+            "type": "progress",
+            "stage": "metadata",
+            "document_id": source.get("doc_id"),
+            "refresh_table": True,
+            "message": f"Knowledge-source entry updated: {source_name} is Pending.",
+        })
+        report_progress({
+            "type": "progress",
+            "stage": "source",
+            "document_id": source.get("doc_id"),
+            "message": f"Starting {source_name} ({source_index}/{len(sources)}).",
+        })
+
+        try:
+            chunk_report = collect_documents([source])
+            if not chunk_report["sources"]:
+                raise RuntimeError(f"No chunks were created for '{source_name}'.")
+            source_data = chunk_report["sources"][0]
+            if source_data["chunks"] == 0:
+                raise RuntimeError(f"No chunks were created for '{source_name}'.")
+
+            data_manager.update_knowledge_source_ingestion(
+                source_id,
+                is_chunk_created=1,
+            )
+            report_progress({
+                "type": "progress",
+                "stage": "metadata",
+                "document_id": source.get("doc_id"),
+                "refresh_table": True,
+                "message": f"Knowledge-source entry updated: chunks created for {source_name}.",
+            })
+            report_progress({
+                "type": "progress",
+                "stage": "chunking",
+                "document_id": source.get("doc_id"),
+                "message": f"Chunking complete for {source_name}: {source_data['chunks']} chunks.",
+            })
+
+            embedded_sources = create_embeddings(
+                [source_data],
+                progress_callback=report_progress,
+            )
+            source_data = embedded_sources[0]
+            if not source_data.get("embedding_created"):
+                raise RuntimeError(f"Embedding creation failed for '{source_name}'.")
+
+            data_manager.update_knowledge_source_ingestion(
+                source_id,
+                is_embedding_created=1,
+            )
+            report_progress({
+                "type": "progress",
+                "stage": "metadata",
+                "document_id": source.get("doc_id"),
+                "refresh_table": True,
+                "message": f"Knowledge-source entry updated: embeddings created for {source_name}.",
+            })
+            report_progress({
+                "type": "progress",
+                "stage": "embedding",
+                "document_id": source.get("doc_id"),
+                "message": f"Embedding complete for {source_name}.",
+            })
+
+            saved_sources = save_vectors([source_data], recreate_collection=False)
+            source_data = saved_sources[0]
+            if not source_data.get("vector_saved"):
+                raise RuntimeError(f"Vectorization failed for '{source_name}'.")
+
+            data_manager.update_knowledge_source_ingestion(
+                source_id,
+                onboard_status="Active",
+            )
+            report_progress({
+                "type": "progress",
+                "stage": "metadata",
+                "document_id": source.get("doc_id"),
+                "refresh_table": True,
+                "message": f"Knowledge-source entry updated: {source_name} is Active.",
+            })
+            processed_count += 1
+            report_progress({
+                "type": "progress",
+                "stage": "vectorization",
+                "document_id": source.get("doc_id"),
+                "message": f"Vectorization complete for {source_name}.",
+            })
+        except Exception as exc:
+            data_manager.update_knowledge_source_ingestion(
+                source_id,
+                onboard_status="Inactive",
+            )
+            report_progress({
+                "type": "progress",
+                "stage": "metadata",
+                "document_id": source.get("doc_id"),
+                "refresh_table": True,
+                "message": f"Knowledge-source entry updated: {source_name} is Inactive.",
+            })
+            failed_count += 1
+            logger.exception("Ingestion failed for knowledge source '%s'", source_name)
+            report_progress({
+                "type": "error",
+                "stage": "ingestion",
+                "document_id": source.get("doc_id"),
+                "message": f"Ingestion failed for {source_name}: {exc}",
+            })
+
+    return {
+        "success": failed_count == 0,
+        "processed_sources": processed_count,
+        "failed_sources": failed_count,
+        "total_sources": len(sources),
+    }

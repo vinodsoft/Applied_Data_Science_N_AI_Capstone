@@ -57,6 +57,24 @@ export interface KnowledgebaseRecord {
   [key: string]: unknown;
 }
 
+export interface KnowledgeSourceMetadataRecord {
+  source_id: string;
+  document_type: string | null;
+  document_id: string;
+  name: string | null;
+  year: string | number | null;
+  link: string | null;
+  start_page: number | null;
+  end_page: number | null;
+  skip_pages: string | null;
+  start_section_no: string | null;
+  end_section_no: string | null;
+  created_at: string | null;
+  is_chunk_created: 'Yes' | 'No';
+  is_embedding_created: 'Yes' | 'No';
+  onboard_status: 'Inactive' | 'Pending' | 'Active';
+}
+
 export interface KnowledgebasePagination {
   page_number?: number;
   page?: number;
@@ -74,6 +92,30 @@ export interface KnowledgebaseResponse {
   total: number;
   total_pages: number;
   rows: KnowledgebaseRecord[];
+}
+
+export interface KnowledgeSourceMetadataResponse {
+  success: boolean;
+  message?: string;
+  page_number: number;
+  limit: number;
+  total: number;
+  total_pages: number;
+  rows: KnowledgeSourceMetadataRecord[];
+}
+
+export interface KnowledgebaseIngestionEvent {
+  type: 'progress' | 'error' | 'complete';
+  stage?: string;
+  document_id?: string;
+  refresh_table?: boolean;
+  message: string;
+  success?: boolean;
+  report?: {
+    processed_sources: number;
+    failed_sources: number;
+    total_sources: number;
+  };
 }
 
 export interface VisitorSessionRecord {
@@ -480,8 +522,77 @@ export const FileService = {
     return apiClient.get<AdminDashboardResponse>('/admin/dashboard');
   },
 
-  fetchKnowledgebase: (pageNumber = 1, limit = 100): Promise<AxiosResponse<KnowledgebaseResponse>> => {
-    return apiClient.post<KnowledgebaseResponse>('/admin/knowledgebase', {
+  fetchKnowledgebaseMetadata: (pageNumber = 1, limit = 100): Promise<AxiosResponse<KnowledgeSourceMetadataResponse>> => {
+    return apiClient.post<KnowledgeSourceMetadataResponse>('/admin/knowledgebase', {
+      page_number: pageNumber,
+      limit,
+    });
+  },
+
+  ingestKnowledgebase: async (
+    onMessage: (event: KnowledgebaseIngestionEvent) => void,
+  ): Promise<void> => {
+    const apiBaseUrl = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000/api/v1/').replace(/\/$/, '');
+    const token = localStorage.getItem('token');
+    const response = await fetch(`${apiBaseUrl}/admin/knowledgebase/ingest`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'text/event-stream',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: JSON.stringify({}),
+    });
+
+    if (!response.ok) {
+      const errorText = await response.text();
+      throw new Error(errorText || `Ingestion request failed with status ${response.status}`);
+    }
+
+    const reader = response.body?.getReader();
+    if (!reader) {
+      throw new Error('The ingestion response did not include a readable stream.');
+    }
+
+    const decoder = new TextDecoder();
+    let buffer = '';
+    let completed = false;
+    const processEvent = (rawEvent: string) => {
+      const data = rawEvent
+        .split(/\r?\n/)
+        .filter((line) => line.startsWith('data:'))
+        .map((line) => line.slice('data:'.length).trim())
+        .join('\n');
+      if (!data) return;
+
+      const event = JSON.parse(data) as KnowledgebaseIngestionEvent;
+      if (!event || !['progress', 'error', 'complete'].includes(event.type) || typeof event.message !== 'string') {
+        throw new Error('The ingestion stream returned an invalid event.');
+      }
+      onMessage(event);
+      if (event.type === 'complete') completed = true;
+    };
+
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+
+      buffer += decoder.decode(value, { stream: true });
+      const events = buffer.split(/\r?\n\r?\n/);
+      buffer = events.pop() ?? '';
+      for (const event of events) processEvent(event);
+    }
+
+    buffer += decoder.decode();
+    if (buffer.trim()) processEvent(buffer);
+    if (!completed) {
+      throw new Error('The ingestion stream ended before completion.');
+    }
+  },
+
+  fetchKnowledgebaseChunks: (documentId: string, pageNumber = 1, limit = 100): Promise<AxiosResponse<KnowledgebaseResponse>> => {
+    return apiClient.post<KnowledgebaseResponse>('/admin/knowledgebase/chunks', {
+      document_id: documentId,
       page_number: pageNumber,
       limit,
     });

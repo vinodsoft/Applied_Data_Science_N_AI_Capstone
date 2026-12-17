@@ -68,18 +68,16 @@ class AdminManager:
                     "provider" : "Ollama",
                     "base_url" : settings.OLLAMA_BASE_URL,
                     "api_key" : settings.OLLAMA_API_KEY,
-                    "default_model" : settings.OLLAMA_DEFAULT_MODEL,
-                    "embedding_model" : settings.OLLAMA_EMBEDDING_MODEL
+                    "default_model" : settings.OLLAMA_DEFAULT_MODEL
                 },
                 {
                     "provider" : "Groq",
                     "base_url" : settings.GROQ_BASE_URL,
                     "api_key" : settings.GROQ_API_KEY,
-                    "default_model" : settings.GROQ_DEFAULT_MODEL,
-                    "embedding_model" : None
+                    "default_model" : settings.GROQ_DEFAULT_MODEL
                 }
             ],
             "active_llm_provider" : settings.LLM_PROVIDER,
-            "active_embedding_model" : settings.OLLAMA_EMBEDDING_MODEL
+            "active_embedding_model" : settings.EMBEDDING_MODEL
         }
         

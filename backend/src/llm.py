@@ -13,7 +13,7 @@ logger = getLogger(__name__, "llm.log")
 class LLMManager:
     def __init__(self):
         self.provider = settings.LLM_PROVIDER.lower() 
-        self.embedding_model = settings.OLLAMA_EMBEDDING_MODEL  
+        self.embedding_model = settings.EMBEDDING_MODEL  
         self.max_tokens = 400      
         
         self.ollama_client = OpenAI(

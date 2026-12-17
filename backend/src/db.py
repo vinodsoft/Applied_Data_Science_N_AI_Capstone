@@ -1,6 +1,7 @@
 import datetime
 import hashlib
 import hmac
+import json
 import os
 import secrets
 import sqlite3
@@ -8,12 +9,19 @@ import time
 from typing import Dict, Any, List
 from uuid import NAMESPACE_URL, uuid5
 
+from src.config import SOURCE_CONFIG
+
 class DataManager:
-    def __init__(self, DB_PATH):
+    def __init__(self, DB_PATH, initialize_schema: bool = True):
         self.sql_conn = sqlite3.connect(DB_PATH, check_same_thread=False)
         self.sql_conn.row_factory = sqlite3.Row
         self.cursor = self.sql_conn.cursor()
-        self._init_sqlite_tables()
+        if initialize_schema:
+            self._init_sqlite_tables()
+
+    def close(self):
+        self.cursor.close()
+        self.sql_conn.close()
         
     def _init_sqlite_tables(self):
         """Creates the session and metadata schema if they do not exist."""
@@ -42,6 +50,56 @@ class DataManager:
                 FOREIGN KEY (session_id) REFERENCES user_sessions(session_id)
             )
         ''')
+        self.cursor.execute('''
+            CREATE TABLE IF NOT EXISTS knowledge_source_metadata (
+                source_id TEXT PRIMARY KEY,
+                document_type TEXT,
+                document_id TEXT,
+                name TEXT,
+                year TEXT,
+                link TEXT,
+                start_page INTEGER,
+                end_page INTEGER DEFAULT NULL,
+                skip_pages TEXT,
+                start_section_no TEXT DEFAULT NULL,
+                end_section_no TEXT DEFAULT NULL,
+                created_at REAL,
+                is_chunk_created INTEGER NOT NULL DEFAULT 0,
+                is_embedding_created INTEGER NOT NULL DEFAULT 0,
+                onboard_status TEXT NOT NULL DEFAULT 'Inactive' CHECK (onboard_status IN ('Inactive', 'Pending', 'Active'))
+            )
+        ''')
+        self.cursor.execute(
+            "SELECT 1 FROM knowledge_source_metadata LIMIT 1"
+        )
+        if self.cursor.fetchone() is None:
+            for source in SOURCE_CONFIG:
+                skip_pages = source.get("skip_pages")
+                if skip_pages is not None and not isinstance(skip_pages, str):
+                    skip_pages = json.dumps(skip_pages)
+                self.cursor.execute(
+                    """
+                    INSERT INTO knowledge_source_metadata (
+                        source_id, document_type, document_id, name, year, link,
+                        start_page, end_page, skip_pages, start_section_no,
+                        end_section_no, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        str(uuid5(NAMESPACE_URL, source["doc_id"])),
+                        source.get("document_type"),
+                        source.get("doc_id"),
+                        source.get("name"),
+                        source.get("year"),
+                        source.get("link"),
+                        source.get("start_page"),
+                        source.get("end_page"),
+                        skip_pages,
+                        source.get("start_section_no"),
+                        source.get("end_section_no"),
+                        time.time(),
+                    ),
+                )
         
         self.cursor.execute('''
             CREATE TABLE IF NOT EXISTS admin_users (
@@ -306,6 +364,112 @@ class DataManager:
         )
         rows = [dict(row) for row in self.cursor.fetchall()]
         return {"total": total, "rows": rows}
+
+    def get_knowledge_source_metadata(self, page_number: int, limit: int):
+        """Returns a formatted, paginated list of configured knowledge sources."""
+        offset = (page_number - 1) * limit
+        self.cursor.execute(
+            "SELECT COUNT(*) AS total FROM knowledge_source_metadata"
+        )
+        total = self.cursor.fetchone()["total"]
+        self.cursor.execute(
+            """
+            SELECT source_id, document_type, document_id, name, year, link,
+                   start_page, end_page, skip_pages, start_section_no,
+                   end_section_no,
+                   strftime(
+                       '%d-%m-%Y %H:%M:%S',
+                       created_at,
+                       'unixepoch',
+                       'localtime'
+                   ) AS created_at,
+                   CASE WHEN is_chunk_created = 1 THEN 'Yes' ELSE 'No' END
+                       AS is_chunk_created,
+                   CASE WHEN is_embedding_created = 1 THEN 'Yes' ELSE 'No' END
+                       AS is_embedding_created,
+                   onboard_status
+            FROM knowledge_source_metadata
+            ORDER BY knowledge_source_metadata.created_at DESC, source_id
+            LIMIT ? OFFSET ?
+            """,
+            (limit, offset),
+        )
+        rows = [dict(row) for row in self.cursor.fetchall()]
+        return {"total": total, "rows": rows}
+
+    def get_knowledge_sources_for_ingestion(self):
+        """Returns configured sources in the shape expected by the ingestion pipeline."""
+        self.cursor.execute(
+            """
+            SELECT source_id, document_type, document_id AS doc_id, name, year,
+                   link, start_page, end_page, skip_pages, start_section_no,
+                   end_section_no
+            FROM knowledge_source_metadata
+            ORDER BY source_id
+            """
+        )
+        sources = [dict(row) for row in self.cursor.fetchall()]
+        for source in sources:
+            skip_pages = source["skip_pages"]
+            if isinstance(skip_pages, str):
+                source["skip_pages"] = json.loads(skip_pages)
+        return sources
+
+    def reset_knowledge_source_ingestion(self):
+        """Reset ingestion progress for all knowledge sources before a full rebuild."""
+        self.cursor.execute(
+            """
+            UPDATE knowledge_source_metadata
+            SET created_at = NULL,
+                is_chunk_created = 0,
+                is_embedding_created = 0,
+                onboard_status = 'Inactive'
+            """
+        )
+        self.sql_conn.commit()
+
+    def update_knowledge_source_ingestion(
+        self,
+        source_id: str,
+        *,
+        created_at: float | None = None,
+        is_chunk_created: int | None = None,
+        is_embedding_created: int | None = None,
+        onboard_status: str | None = None,
+    ):
+        """Update supplied ingestion-state fields for one knowledge source."""
+        updates = []
+        values = []
+        if created_at is not None:
+            updates.append("created_at = ?")
+            values.append(created_at)
+        if is_chunk_created is not None:
+            updates.append("is_chunk_created = ?")
+            values.append(is_chunk_created)
+        if is_embedding_created is not None:
+            updates.append("is_embedding_created = ?")
+            values.append(is_embedding_created)
+        if onboard_status is not None:
+            if onboard_status not in {"Inactive", "Pending", "Active"}:
+                raise ValueError(f"Invalid knowledge-source status: {onboard_status}")
+            updates.append("onboard_status = ?")
+            values.append(onboard_status)
+
+        if not updates:
+            return
+
+        values.append(source_id)
+        self.cursor.execute(
+            f"""
+            UPDATE knowledge_source_metadata
+            SET {", ".join(updates)}
+            WHERE source_id = ?
+            """,
+            values,
+        )
+        if self.cursor.rowcount == 0:
+            raise LookupError(f"Knowledge source not found: {source_id}")
+        self.sql_conn.commit()
 
     def create_admin_user(self, name: str, username: str, password: str):
         """Creates an admin user and returns its public record."""

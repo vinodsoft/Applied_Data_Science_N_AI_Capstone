@@ -314,7 +314,7 @@ def get_section_records(page_records, start, end) :
 def get_chunks(source, file_path, start_sec, end_sec):
     st_page_no = source.get('start_page')
     en_page_no = source.get('end_page')
-    doc_id     = source.get('doc_id')
+    doc_id     = source.get('document_id')
     doc_name   = source.get('name')
     doc_year   = source.get('year')
     doc_type   = source.get('document_type')

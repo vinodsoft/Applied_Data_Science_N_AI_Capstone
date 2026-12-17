@@ -10,7 +10,7 @@ import uvicorn
 from fastapi import FastAPI, BackgroundTasks, Header, Request, UploadFile, File, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 
 if __package__ in (None, ""):
     project_root = Path(__file__).resolve().parent.parent
@@ -52,6 +52,21 @@ app.add_middleware(
 )
 
 ACTIVE_CANCEL_EVENTS: dict[str, threading.Event] = {}
+KNOWLEDGEBASE_INGESTION_LOCK = threading.Lock()
+
+
+def _run_knowledgebase_ingestion(progress_callback=None):
+    try:
+        ingestion_db_manager = DataManager(
+            settings.SQL_DIR / "legal_ai_assistant.db",
+            initialize_schema=False,
+        )
+        try:
+            return run_ingestion_pipeline(ingestion_db_manager, progress_callback)
+        finally:
+            ingestion_db_manager.close()
+    finally:
+        KNOWLEDGEBASE_INGESTION_LOCK.release()
 
 app.mount(f"{settings.API_VERSION}/files", StaticFiles(directory=DATA_FOLDER), name="files")
 app.mount(f"{settings.API_VERSION}/mydocs", StaticFiles(directory=UPLOAD_FOLDER), name="mydocs")
@@ -108,20 +123,86 @@ async def admin_dashboard(request: Request):
     return {"success": True, "message": "Dashboard data retrieved successfully", "data":data}
 
 # Route triggering data execution
-@app.post(f"{settings.API_VERSION}/ingest")
-def trigger_ingestion(background_tasks: BackgroundTasks):
+@app.post(f"{settings.API_VERSION}/admin/knowledgebase/ingest")
+async def trigger_ingestion(request: Request, background_tasks: BackgroundTasks):
     """
     Triggers the system automation indexing pipeline asynchronously 
     so the API doesn't hang or timeout while processing heavy files.
     """
-    # BackgroundTasks acts like an async web worker event loop natively
-    background_tasks.add_task(run_ingestion_pipeline)
-    return {"status": "accepted", "message": "Pipeline processing execution initialized in the background."}
+    if not admin_manager.authenticate_request(request):
+        return {"success": False, "message": "Unauthorized request"}
 
-# Get uploaded document list for the current session
+    if not KNOWLEDGEBASE_INGESTION_LOCK.acquire(blocking=False):
+        return JSONResponse(
+            status_code=409,
+            content={"success": False, "message": "Knowledge-base ingestion is already running."},
+        )
+
+    if "text/event-stream" not in request.headers.get("accept", "").lower():
+        background_tasks.add_task(_run_knowledgebase_ingestion)
+        return {"status": "accepted", "message": "Pipeline processing execution initialized in the background."}
+
+    loop = asyncio.get_running_loop()
+    queue = asyncio.Queue()
+
+    def progress_callback(event):
+        loop.call_soon_threadsafe(queue.put_nowait, event)
+
+    def run_pipeline():
+        try:
+            result = _run_knowledgebase_ingestion(progress_callback)
+        except Exception as exc:
+            logger.exception("Knowledge-base ingestion failed")
+            progress_callback({"type": "error", "message": f"Ingestion failed: {exc}"})
+            progress_callback({
+                "type": "complete",
+                "success": False,
+                "message": "Knowledge-base ingestion failed.",
+            })
+        else:
+            progress_callback({
+                "type": "complete",
+                "success": result["success"],
+                "message": (
+                    "Knowledge-base ingestion completed."
+                    if result["success"]
+                    else "Knowledge-base ingestion completed with failures."
+                ),
+                "report": result,
+            })
+
+    async def event_stream():
+        task = asyncio.create_task(asyncio.to_thread(run_pipeline))
+        try:
+            while True:
+                if await request.is_disconnected():
+                    return
+                try:
+                    event = await asyncio.wait_for(queue.get(), timeout=0.5)
+                except asyncio.TimeoutError:
+                    if task.done():
+                        await task
+                        break
+                    continue
+                yield f"data: {json.dumps(event)}\n\n"
+                if event.get("type") == "complete":
+                    break
+            await task
+        except Exception as exc:
+            logger.exception("Failed while streaming knowledge-base ingestion")
+            yield f"data: {json.dumps({'type': 'error', 'message': str(exc)})}\n\n"
+            yield f"data: {json.dumps({'type': 'complete', 'success': False, 'message': 'Knowledge-base ingestion failed.'})}\n\n"
+
+    return StreamingResponse(
+        event_stream(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
 @app.post(f"{settings.API_VERSION}/admin/knowledgebase")
-async def get_knowledgebase_list(request: Request):
-    """Return paginated knowledge-base rows with truncated text."""
+async def get_knowledge_source_metadata(request: Request):
+    """Return paginated metadata for configured knowledge sources."""
     if not admin_manager.authenticate_request(request):
         return {"success": False, "message": "Unauthorized request"}
 
@@ -135,15 +216,67 @@ async def get_knowledgebase_list(request: Request):
 
     page_number = payload.get("page_number", 1)
     limit = payload.get("limit", 20)
+    if isinstance(page_number, bool) or not isinstance(page_number, int) or page_number < 1:
+        return {"success": False, "message": "page_number must be an integer greater than or equal to 1."}
+    if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1 or limit > 1000:
+        return {"success": False, "message": "limit must be an integer between 1 and 1000."}
+
+    try:
+        result = db_manager.get_knowledge_source_metadata(
+            page_number=page_number,
+            limit=limit,
+        )
+    except Exception as exc:
+        logger.exception("Failed to retrieve knowledge-source metadata")
+        return {
+            "success": False,
+            "message": "Failed to retrieve knowledge-source metadata",
+            "error": str(exc),
+        }
+
+    total = result["total"]
+    return {
+        "success": True,
+        "page_number": page_number,
+        "limit": limit,
+        "total": total,
+        "total_pages": (total + limit - 1) // limit,
+        "rows": result["rows"],
+    }
+
+
+# List knowledge-base chunks for one document
+@app.post(f"{settings.API_VERSION}/admin/knowledgebase/chunks")
+async def get_knowledgebase_list(request: Request):
+    """Return paginated chunks for one knowledge-base document."""
+    if not admin_manager.authenticate_request(request):
+        return {"success": False, "message": "Unauthorized request"}
+
+    try:
+        payload = await request.json()
+    except Exception:
+        return {"success": False, "message": "Request body must be valid JSON."}
+
+    if not isinstance(payload, dict):
+        return {"success": False, "message": "Request body must be a JSON object."}
+
+    document_id = payload.get("document_id")
+    if not isinstance(document_id, str) or not document_id.strip():
+        return {"success": False, "message": "document_id is required."}
+
+    document_id = document_id.strip()
+    page_number = payload.get("page_number", 1)
+    limit = payload.get("limit", 20)
 
     if isinstance(page_number, bool) or not isinstance(page_number, int) or page_number < 1:
         return {"success": False, "message": "page_number must be an integer greater than or equal to 1."}
     if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1 or limit > 1000:
-        return {"success": False, "message": "limit must be an integer between 1 and 100."}
+        return {"success": False, "message": "limit must be an integer between 1 and 1000."}
 
     try:
         result = getlist(
             collection_name=settings.DB_COLLECTION_NAME,
+            document_id=document_id,
             page_number=page_number,
             limit=limit,
         )

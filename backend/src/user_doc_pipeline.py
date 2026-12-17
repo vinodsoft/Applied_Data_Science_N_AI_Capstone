@@ -14,6 +14,7 @@ from src.logger import getLogger
 from qdrant_client.models import PointStruct
 from src.vectordb import collection_exists, save_points, create_collection, delete_collection
 from llm import LLMManager
+from src.embedding_manager import embeddingManager
 from typing import Any, Callable, Optional
 import warnings
 from src.contract_chunker import chunk_contract_pdf
@@ -112,16 +113,6 @@ def parse_user_upload(file_path: Path):
     else:
         raise ValueError(f"Unsupported file format: {ext}")
 
-def _build_source_text(pages: list[dict[str, str]]):
-    """Build text with explicit page markers for the LLM."""
-    parts = []
-    for page in pages:
-        parts.append(
-            f"\n[PAGE_NUMBER: {page['page_no']}]\n"
-            f"{page['text']}\n"
-        )
-    return "\n".join(parts)
-    
 def chunk_user_document(extracted_pages: list, filename: str, doc_id: str):
     """
     Chunks text and binds hard target citations to metadata.
@@ -172,7 +163,7 @@ def embed_user_document_chunks(chunks: list, document_id:str):
             "document_id" : document_id,
             "text": chunk["text"],
             "metadata": metadata,
-            "embedding": llmManager.get_embedding(chunk.get("text"))            
+            "embedding": embeddingManager.create_embedding(chunk.get("text"))            
         })
         logger.info("Embedded chunk with metadata: %s", metadata)
     return embeddings
@@ -230,264 +221,6 @@ def create_collection_name(filename: str, doc_id: str):
     if not normalized:
         normalized = "document"
     return f"user_doc_{normalized}_{doc_id[:12]}"
-
-def build_contract_parsing_prompt(
-    pages: list[dict[str, str]],
-    document_id: str,
-):
-    """
-    Build a strict prompt for structure extraction.
-    The LLM must preserve source wording and must not invent numbering.
-    """
-    source_text = _build_source_text(pages)
-    return f"""
-        You are an expert legal document structure extraction system.
-
-        Your task is to extract the structure of the supplied contract
-        and return a FLAT JSON representation.
-
-        DOCUMENT ID:
-        {document_id}
-
-        DOCUMENT TEXT:
-        {source_text}
-
-        IMPORTANT EXTRACTION RULES:
-
-        1. Return one JSON object with document metadata, parties and chunks.
-
-        2. The chunks array MUST be flat.
-        - Do not create nested children.
-        - Do not create parent objects.
-        - Every chunk must be an independent object.
-
-        3. Identify the actual document structure:
-        - Preamble
-        - Articles
-        - Numbered clauses
-        - Subclauses, where they are independently meaningful
-        - Standalone article provisions
-        - Definitions
-        - Schedules or appendices
-        - Signature or execution blocks, where relevant.
-
-        4. Do not create a separate article chunk when its content
-        consists only of a heading and its clauses.
-        Instead, store the article number and title as metadata
-        on its corresponding clause chunks.
-
-        5. For an article containing a standalone provision without
-        numbered clauses, create one chunk of type "article_provision".
-
-        6. Keep related list items together with their parent clause.
-        For example, the list under Clause 1.1 must remain part
-        of Clause 1.1. Do not split each lettered item into a
-        separate chunk unless it is independently numbered as
-        a substantive clause.
-
-        7. Preserve the complete original wording.
-        - Do not summarize.
-        - Do not rewrite.
-        - Do not correct spelling or grammar.
-        - Do not omit paragraphs.
-        - Do not invent clause numbers or titles.
-
-        8. Handle page boundaries correctly.
-        A clause or article may continue on another page.
-        Keep its complete content in one chunk and record
-        the correct page_start and page_end.
-
-        9. For each chunk, return:
-        - chunk_type
-        - article_number
-        - article_title
-        - clause_number
-        - clause_title
-        - hierarchy_path
-        - content
-        - page_start
-        - page_end
-
-        10. If a field is unavailable, return null.
-            Do not guess missing information.
-
-        11. Assign sequential temporary chunk IDs:
-            CH-001, CH-002, CH-003, etc.
-
-        12. Do not create duplicate chunks for the same content.
-
-        ALLOWED CHUNK TYPES:
-        - preamble
-        - clause
-        - subclause
-        - article_provision
-        - definition
-        - schedule
-        - appendix
-        - execution
-
-        OUTPUT FORMAT:
-
-        {{
-        "document_id": "{document_id}",
-        "document_type": null,
-        "document_title": null,
-        "parties": [],
-        "chunks": [
-            {{
-            "chunk_id": "CH-001",
-            "chunk_type": "clause",
-            "article_number": "1",
-            "article_title": "CONTRACT DOCUMENTS",
-            "clause_number": "1.1",
-            "clause_title": "Contract Documents",
-            "hierarchy_path": "Article 1 > Clause 1.1",
-            "content": "Complete original clause text...",
-            "page_start": 1,
-            "page_end": 1
-            }}
-        ]
-        }}
-
-        Return ONLY valid JSON.
-        Do not use Markdown code fences.
-        """
-
-def _extract_json_object(response: str | dict[str, Any]) -> dict[str, Any]:
-    """Parse an LLM response that may contain JSON fences or extra text."""
-    if isinstance(response, dict):
-        return response
-
-    if not isinstance(response, str):
-        raise ContractParsingError(
-            f"LLM response must be str or dict, got {type(response).__name__}"
-        )
-
-    text = response.strip()
-
-    # Remove common Markdown JSON fences.
-    text = re.sub(r"^\s*```(?:json)?\s*", "", text, flags=re.IGNORECASE)
-    text = re.sub(r"\s*```\s*$", "", text)
-
-    try:
-        parsed = json.loads(text)
-        if not isinstance(parsed, dict):
-            raise ContractParsingError("LLM JSON root must be an object.")
-        return parsed
-    except json.JSONDecodeError:
-        # Recover the outermost JSON object if the model added surrounding text.
-        start = text.find("{")
-        end = text.rfind("}")
-        if start < 0 or end <= start:
-            raise ContractParsingError("LLM response does not contain a JSON object.")
-
-        try:
-            parsed = json.loads(text[start:end + 1])
-        except json.JSONDecodeError as exc:
-            raise ContractParsingError(
-                f"Could not parse LLM JSON response: {exc}"
-            ) from exc
-
-        if not isinstance(parsed, dict):
-            raise ContractParsingError("LLM JSON root must be an object.")
-        return parsed
-
-def _normalize_chunk_tree(
-    chunks: list[dict[str, Any]],
-    document_id: str,
-) -> list[dict[str, Any]]:
-    """
-    Normalize nested chunks, enforce unique IDs and parent IDs,
-    and add consistent fields.
-    """
-    seen_ids: set[str] = set()
-
-    def visit(
-        nodes: list[dict[str, Any]],
-        parent_id: Optional[str],
-        path: list[str],
-    ) -> list[dict[str, Any]]:
-        normalized_nodes = []
-
-        for index, raw in enumerate(nodes, start=1):
-            if not isinstance(raw, dict):
-                warnings.warn("Ignoring a non-object chunk returned by the LLM.")
-                continue
-
-            chunk_type = str(raw.get("chunk_type") or "other").lower().strip()
-            if chunk_type not in settings.ALLOWED_CHUNK_TYPES:
-                chunk_type = "other"
-
-            number = raw.get("number")
-            title = raw.get("title")
-            content = str(raw.get("content") or "").strip()
-
-            supplied_id = str(raw.get("chunk_id") or "").strip()
-            if supplied_id:
-                chunk_id = _slug(supplied_id)
-            else:
-                label = number if number is not None else (title or index)
-                parent_prefix = parent_id or "DOC"
-                chunk_id = f"{parent_prefix}-{chunk_type.upper()}-{_slug(label)}"
-
-            # Ensure uniqueness if the LLM accidentally repeats an ID.
-            base_id = chunk_id
-            suffix = 2
-            while chunk_id in seen_ids:
-                chunk_id = f"{base_id}-{suffix}"
-                suffix += 1
-            seen_ids.add(chunk_id)
-
-            page_start = raw.get("page_start")
-            page_end = raw.get("page_end")
-
-            # Keep page values only when they are valid positive integers.
-            page_start = (
-                int(page_start)
-                if isinstance(page_start, (int, float)) and int(page_start) > 0
-                else None
-            )
-            page_end = (
-                int(page_end)
-                if isinstance(page_end, (int, float)) and int(page_end) > 0
-                else None
-            )
-
-            if page_start and page_end and page_end < page_start:
-                page_start, page_end = page_end, page_start
-
-            current_path = path + [
-                chunk_type if number is None else f"{chunk_type}:{number}"
-            ]
-
-            child_input = raw.get("children") or []
-            if not isinstance(child_input, list):
-                child_input = []
-
-            normalized = {
-                "chunk_id": chunk_id,
-                "document_id": document_id,
-                "parent_chunk_id": parent_id,
-                "chunk_type": chunk_type,
-                "number": number,
-                "title": title,
-                "content": content,
-                "page_start": page_start,
-                "page_end": page_end,
-                "hierarchy_path": current_path,
-                "children": [],
-            }
-
-            normalized["children"] = visit(
-                child_input,
-                chunk_id,
-                current_path,
-            )
-            normalized_nodes.append(normalized)
-
-        return normalized_nodes
-
-    return visit(chunks, None, [])
 
 def flatten_chunks(
     chunks: list[dict[str, Any]],
@@ -579,46 +312,6 @@ def validate_parsed_contract(
         "total_chunks": len(flat),
     }
     
-# def parse_contract_pages(
-#     pages: list[dict[str, str]],
-#     document_id:str,
-#     check_source_text: bool = True
-# ):
-#     if not pages:
-#         raise ContractParsingError("No page text supplied.")
-#     prompt = build_contract_parsing_prompt(pages, document_id)   
-#     logger.info("Created prompt for chunking %s ", prompt)
-#     try:
-#         llm_response = llmManager.get_contract_document_chunk(prompt)
-#         logger.info("Chunks result received by LLM", llm_response)
-#     except Exception as exc:
-#         raise ContractParsingError(f"LLM call failed: {exc}") from exc
-#     parsed = _extract_json_object(llm_response)
-#     logger.info("LLM responsed parsed for chunks")
-#     raw_chunks = parsed.get("chunks")
-#     if not isinstance(raw_chunks, list):
-#         raise ContractParsingError("LLM JSON must contain a 'chunks' array.")
-
-#     normalized_chunks = _normalize_chunk_tree(raw_chunks, document_id)
-
-#     result = {
-#         "document_id": document_id,
-#         "document_type": parsed.get("document_type"),
-#         "document_title": parsed.get("document_title"),
-#         "parties": parsed.get("parties") or [],
-#         "chunks": normalized_chunks,
-#         "flat_chunks": flatten_chunks(normalized_chunks),
-#         "parsing_notes": parsed.get("parsing_notes") or [],
-#     }
-
-#     result["validation"] = validate_parsed_contract(
-#         result,
-#         pages,
-#         check_source_text=check_source_text,
-#     )
-#     print('parse_contract_pages....', result)
-#     return result
-          
 def run_user_document_pipeline(file_path: str, collection_name: str, document_id:str): 
     try:
         result = chunk_contract_pdf(file_path, document_id)        
@@ -632,22 +325,6 @@ def run_user_document_pipeline(file_path: str, collection_name: str, document_id
         output_file = os.path.join(settings.UPLOAD_DIR, "contract_chunks.json")
         with open(output_file, "w", encoding="utf-8") as file:
             json.dump(result, file, indent=4, ensure_ascii=False)
-            
-        # file_path = Path(file_path)
-        # extracted_pages = parse_user_upload(file_path)
-        # source_text = _build_source_text(extracted_pages)
-        
-        
-        # if len(source_text) > settings.DEFAULT_MAX_INPUT_CHARS:
-        #     raise ContractParsingError(
-        #     f"Document text is {len(source_text):,} characters, exceeding "
-        #     f"max_input_chars={settings.DEFAULT_MAX_INPUT_CHARS:,}. Do not truncate it. "
-        #     "Use article-aware/page-aware batching for this contract."
-        # )
-            
-        
-        # chunks = parse_contract_pages(extracted_pages, document_id, True)
-        # print('chunks', len(chunks))
         
         logger.info("Created chunk %s ", json.dumps(result["chunks"]))
         embeddings = embed_user_document_chunks(result["chunks"], document_id)

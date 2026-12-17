@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { AdminHeader } from '@/components/AdminHeader';
 import { Sidebar, type AdminMenu } from '@/components/Sidebar';
 import { AdminDashboard } from '@/components/AdminDashboard';
@@ -13,8 +13,20 @@ interface DashboardProps {
   onLogout: () => void;
 }
 
+const ACTIVE_MENU_KEY = 'admin_active_menu';
+const ADMIN_MENU_KEYS: AdminMenu[] = ['dashboard', 'knowledgebase', 'visitors', 'contracts', 'admin-users'];
+
 export function Dashboard({ adminName }: DashboardProps) {
-  const [activeMenu, setActiveMenu] = useState<AdminMenu>('dashboard');
+  const [activeMenu, setActiveMenu] = useState<AdminMenu>(() => {
+    const savedMenu = sessionStorage.getItem(ACTIVE_MENU_KEY);
+    return savedMenu && ADMIN_MENU_KEYS.includes(savedMenu as AdminMenu)
+      ? (savedMenu as AdminMenu)
+      : 'dashboard';
+  });
+
+  useEffect(() => {
+    sessionStorage.setItem(ACTIVE_MENU_KEY, activeMenu);
+  }, [activeMenu]);
 
   const menuLabels: Record<AdminMenu, string> = {
     dashboard: 'Dashboard',
@@ -25,7 +37,7 @@ export function Dashboard({ adminName }: DashboardProps) {
   };
 
   const activeContent = {
-    dashboard: <AdminDashboard adminName={adminName} />,
+    dashboard: <AdminDashboard adminName={adminName} onNavigate={setActiveMenu} />,
     knowledgebase: <AdminKnowledgebase />,
     visitors: <AdminVisitors />,
     contracts: <AdminContracts />,

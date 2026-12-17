@@ -28,6 +28,7 @@ export function AdminHeader({ selectedMenu }: AdminHeaderProps) {
       localStorage.removeItem('token');
       localStorage.removeItem('admin_id');
       localStorage.removeItem('admin_name');
+      sessionStorage.removeItem('admin_active_menu');
       window.location.reload();
     } catch {
       setIsLoggingOut(false);

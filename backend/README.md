@@ -297,7 +297,7 @@ ENV_MODE=development
 OLLAMA_BASE_URL=http://localhost:11434/v1
 OLLAMA_API_KEY=ollama
 OLLAMA_DEFAULT_MODEL=qwen3:4b
-OLLAMA_EMBEDDING_MODEL=bge-m3:latest
+EMBEDDING_MODEL=bge-m3:latest
 ```
 
 ```dotenv
@@ -313,7 +313,6 @@ LLM_PROVIDER=groq
 GROQ_BASE_URL=https://api.groq.com/openai/v1
 GROQ_API_KEY=<your-groq-api-key>
 GROQ_DEFAULT_MODEL=openai/gpt-oss-20b
-GROQ_EMBEDDING_MODEL=openai/bge-20b
 ```
 
 Configuration notes:

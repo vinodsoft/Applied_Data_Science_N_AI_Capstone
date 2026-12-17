@@ -14,8 +14,14 @@ import {
   FileService,
   type AdminDashboardData,
 } from '@/services/FileService';
+import type { AdminMenu } from '@/components/Sidebar';
 
-export function AdminDashboard({ adminName }: { adminName: string }) {
+interface AdminDashboardProps {
+  adminName: string;
+  onNavigate: (menu: AdminMenu) => void;
+}
+
+export function AdminDashboard({ adminName, onNavigate }: AdminDashboardProps) {
   const [dashboard, setDashboard] = useState<AdminDashboardData | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
@@ -119,11 +125,11 @@ export function AdminDashboard({ adminName }: { adminName: string }) {
 
   if (!dashboard) return null;
 
-  const counters = [
-    { label: 'Knowledgebase', value: dashboard.knowledgebase_count, icon: BookOpen, color: 'text-indigo-600 bg-indigo-50' },
-    { label: 'Sessions', value: dashboard.session_count, icon: Activity, color: 'text-blue-600 bg-blue-50' },
-    { label: 'Uploads', value: dashboard.upload_count, icon: Upload, color: 'text-emerald-600 bg-emerald-50' },
-    { label: 'Admin Users', value: dashboard.users_count, icon: Users, color: 'text-amber-600 bg-amber-50' },
+  const counters: Array<{ label: string; value: number; icon: typeof BookOpen; color: string; menu: AdminMenu }> = [
+    { label: 'Knowledgebase', value: dashboard.knowledgebase_count, icon: BookOpen, color: 'text-indigo-600 bg-indigo-50', menu: 'knowledgebase' },
+    { label: 'Sessions', value: dashboard.session_count, icon: Activity, color: 'text-blue-600 bg-blue-50', menu: 'visitors' },
+    { label: 'Uploads', value: dashboard.upload_count, icon: Upload, color: 'text-emerald-600 bg-emerald-50', menu: 'contracts' },
+    { label: 'Admin Users', value: dashboard.users_count, icon: Users, color: 'text-amber-600 bg-amber-50', menu: 'admin-users' },
   ];
 
   return (
@@ -133,18 +139,26 @@ export function AdminDashboard({ adminName }: { adminName: string }) {
       </div>
 
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        {counters.map(({ label, value, icon: Icon, color }) => (
-          <Card key={label} className="transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md">
-            <CardHeader className="flex-row items-center justify-between">
-              <CardTitle className="text-sm text-slate-600">{label}</CardTitle>
-              <span className={`flex size-9 items-center justify-center rounded-lg ${color}`}>
-                <Icon className="size-4" />
-              </span>
-            </CardHeader>
-            <CardContent>
-              <p className="text-3xl font-bold text-slate-950">{value}</p>
-            </CardContent>
-          </Card>
+        {counters.map(({ label, value, icon: Icon, color, menu }) => (
+          <button
+            key={label}
+            type="button"
+            className="block w-full cursor-pointer text-left"
+            onClick={() => onNavigate(menu)}
+            aria-label={`Open ${label}`}
+          >
+            <Card className="transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md">
+              <CardHeader className="flex-row items-center justify-between">
+                <CardTitle className="text-sm text-slate-600">{label}</CardTitle>
+                <span className={`flex size-9 items-center justify-center rounded-lg ${color}`}>
+                  <Icon className="size-4" />
+                </span>
+              </CardHeader>
+              <CardContent>
+                <p className="text-3xl font-bold text-slate-950">{value}</p>
+              </CardContent>
+            </Card>
+          </button>
         ))}
       </div>
 
@@ -187,7 +201,6 @@ export function AdminDashboard({ adminName }: { adminName: string }) {
                 <th className="px-3 py-2 font-medium">Base URL</th>
                 <th className="w-[240px] px-3 py-2 font-medium">API Key</th>
                 <th className="px-3 py-2 font-medium">Default Model</th>
-                <th className="px-3 py-2 font-medium">Embedding Model</th>
               </tr>
             </thead>
             <tbody>
@@ -228,9 +241,6 @@ export function AdminDashboard({ adminName }: { adminName: string }) {
                   </td>
                   <td className="max-w-0 px-3 py-3 text-slate-600">
                     <span className="block truncate" title={llm.default_model || '—'}>{llm.default_model || '—'}</span>
-                  </td>
-                  <td className="max-w-0 px-3 py-3 text-slate-600">
-                    <span className="block truncate" title={llm.embedding_model || '—'}>{llm.embedding_model || '—'}</span>
                   </td>
                 </tr>
               ))}

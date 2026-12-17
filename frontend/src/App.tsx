@@ -42,6 +42,7 @@ export default function App() {
     localStorage.removeItem('token');
     localStorage.removeItem('admin_id');
     localStorage.removeItem('admin_name');
+    sessionStorage.removeItem('admin_active_menu');
     setCurrentView('workspace');
   };
 

@@ -80,17 +80,35 @@ def search_points(collection_name: str, query_vector: list, limit: int = 3):
     return list(response.points)
 
 
-def getlist(collection_name: str, page_number: int = 1, limit: int = 20):
-    """Get a paginated list of points from a collection using payload scrolling."""
+def getlist(
+    collection_name: str,
+    page_number: int = 1,
+    limit: int = 20,
+    document_id: str | None = None,
+):
+    """Get a paginated list of points, optionally filtered by payload document ID."""
     active_client = _require_db_client()
 
     page_number = max(1, int(page_number))
     limit = max(1, int(limit))
+    scroll_filter = (
+        Filter(
+            must=[
+                FieldCondition(
+                    key="document_id",
+                    match=MatchValue(value=document_id),
+                )
+            ]
+        )
+        if document_id is not None
+        else None
+    )
 
     offset = None
     for _ in range(page_number - 1):
         points, next_offset = active_client.scroll(
             collection_name=collection_name,
+            scroll_filter=scroll_filter,
             limit=limit,
             with_payload=True,
             with_vectors=False,
@@ -102,13 +120,17 @@ def getlist(collection_name: str, page_number: int = 1, limit: int = 20):
 
     points, next_offset = active_client.scroll(
         collection_name=collection_name,
+        scroll_filter=scroll_filter,
         limit=limit,
         with_payload=True,
         with_vectors=False,
         offset=offset,
     )
 
-    total = active_client.count(collection_name=collection_name).count
+    total = active_client.count(
+        collection_name=collection_name,
+        count_filter=scroll_filter,
+    ).count
     return {
         "points": points,
         "total": total,

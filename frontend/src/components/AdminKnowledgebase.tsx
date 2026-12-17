@@ -1,31 +1,148 @@
 import { useEffect, useState } from 'react';
-import { FileService, type KnowledgebaseRecord } from '@/services/FileService';
+import { ExternalLink, LoaderCircle, Orbit, X } from 'lucide-react';
+import {
+  FileService,
+  type KnowledgebaseRecord,
+  type KnowledgeSourceMetadataRecord,
+} from '@/services/FileService';
 import { AdminDataTable } from '@/components/admin-table';
 import { createTableColumn } from '@/components/admin-table-config';
-const COLUMNS = [
-  createTableColumn<Record<string, unknown>>('chunk_id', 'Chunk ID', { cell_width: 'w-28' }),
-  createTableColumn<Record<string, unknown>>('parent_chunk_id', 'Parent Chunk ID', { cell_width: 'w-36' }),
-  createTableColumn<Record<string, unknown>>('document_id', 'Document ID', { cell_width: 'w-28' }),
-  createTableColumn<Record<string, unknown>>('document_name', 'Document Name', { cell_width: 'w-56' }),
-  createTableColumn<Record<string, unknown>>('document_year', 'Document Year', { cell_width: 'w-32' }),
-  createTableColumn<Record<string, unknown>>('document_type', 'Document Type', { cell_width: 'w-36' }),
-  createTableColumn<Record<string, unknown>>('chapter_number', 'Chapter Number', { cell_width: 'w-32' }),
-  createTableColumn<Record<string, unknown>>('chapter_title', 'Chapter Title', { cell_width: 'w-56' }),
-  createTableColumn<Record<string, unknown>>('section_number', 'Section Number', { cell_width: 'w-32' }),
-  createTableColumn<Record<string, unknown>>('section_title', 'Section Title', { cell_width: 'w-56' }),
-  createTableColumn<Record<string, unknown>>('page_start', 'Page Start', { cell_width: 'w-28' }),
-  createTableColumn<Record<string, unknown>>('page_end', 'Page End', { cell_width: 'w-28' }),
-  createTableColumn<Record<string, unknown>>('text', 'Text', { cell_width: 'w-80' }),
+import { Badge } from '@/components/ui/badge';
+import {
+  Dialog,
+  DialogBackdrop,
+  DialogClose,
+  DialogHeader,
+  DialogPopup,
+  DialogPortal,
+  DialogTitle,
+} from '@/components/ui/dialog';
+
+const CHUNK_COLUMNS = [
+  createTableColumn<KnowledgebaseRecord>('chunk_id', 'Chunk ID', { cell_width: 'w-28' }),
+  createTableColumn<KnowledgebaseRecord>('parent_chunk_id', 'Parent Chunk ID', { cell_width: 'w-36' }),
+  createTableColumn<KnowledgebaseRecord>('document_id', 'Document ID', { cell_width: 'w-28' }),
+  createTableColumn<KnowledgebaseRecord>('document_name', 'Document Name', { cell_width: 'w-56' }),
+  createTableColumn<KnowledgebaseRecord>('document_year', 'Document Year', { cell_width: 'w-32' }),
+  createTableColumn<KnowledgebaseRecord>('document_type', 'Document Type', { cell_width: 'w-36' }),
+  createTableColumn<KnowledgebaseRecord>('chapter_number', 'Chapter Number', { cell_width: 'w-32' }),
+  createTableColumn<KnowledgebaseRecord>('chapter_title', 'Chapter Title', { cell_width: 'w-56' }),
+  createTableColumn<KnowledgebaseRecord>('section_number', 'Section Number', { cell_width: 'w-32' }),
+  createTableColumn<KnowledgebaseRecord>('section_title', 'Section Title', { cell_width: 'w-56' }),
+  createTableColumn<KnowledgebaseRecord>('page_start', 'Page Start', { cell_width: 'w-28' }),
+  createTableColumn<KnowledgebaseRecord>('page_end', 'Page End', { cell_width: 'w-28' }),
+  createTableColumn<KnowledgebaseRecord>('text', 'Text', { cell_width: 'w-80' }),
 ];
 
+function statusBadge(value: string, type: 'boolean' | 'onboard') {
+  const isPositive = type === 'boolean' ? value === 'Yes' : value === 'Active';
+  const isPending = type === 'onboard' && value === 'Pending';
+  const isInactive = type === 'onboard' && value === 'Inactive';
+  const className = isPositive
+    ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+    : isPending
+      ? 'border-amber-200 bg-amber-50 text-amber-700'
+      : isInactive
+        ? 'border-red-200 bg-red-50 text-red-700'
+      : 'border-slate-200 bg-slate-100 text-slate-600';
+
+  return <Badge className={className}>{value}</Badge>;
+}
+
+function getSourceColumns(onViewChunks: (record: KnowledgeSourceMetadataRecord) => void) {
+  return [
+    createTableColumn<KnowledgeSourceMetadataRecord>('name', 'Name', {
+      cell_width: 'w-64',
+      cell_header_alignment: 'left',
+      cell_data_alignment: 'left',
+    }),
+    createTableColumn<KnowledgeSourceMetadataRecord>('document_type', 'Type', {
+      cell_width: 'w-36',
+      cell_data_alignment: 'center',
+    }),
+    createTableColumn<KnowledgeSourceMetadataRecord>('year', 'Year', {
+      cell_width: 'w-24',
+      cell_data_alignment: 'center',
+    }),
+    createTableColumn<KnowledgeSourceMetadataRecord>('link', 'Link', {
+      cell_width: 'w-auto',
+      cell_data_alignment: 'center',
+      cell_header_alignment: 'center',
+      cell_custom_component: (record) => record.link ? (
+        <a
+          className="text-indigo-600 underline-offset-2 hover:underline text-center"
+          href={record.link}
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          <ExternalLink size={16} />
+        </a>
+      ) : '—',
+    }),
+    createTableColumn<KnowledgeSourceMetadataRecord>('start_page', 'Start Page', {
+      cell_width: 'w-28',
+      cell_data_alignment: 'center',
+    }),
+    createTableColumn<KnowledgeSourceMetadataRecord>('end_page', 'End Page', {
+      cell_width: 'w-28',
+      cell_data_alignment: 'center',
+    }),
+    createTableColumn<KnowledgeSourceMetadataRecord>('skip_pages', 'Skip Pages', {
+      cell_width: 'w-32',
+      cell_data_alignment: 'center',
+    }),
+    // createTableColumn<KnowledgeSourceMetadataRecord>('created_at', 'Created At', {
+    //   cell_width: 'w-40',
+    //   cell_data_alignment: 'center',
+    // }),
+    createTableColumn<KnowledgeSourceMetadataRecord>('onboard_status', 'Status', {
+      cell_width: 'w-32',
+      cell_data_alignment: 'center',
+      cell_custom_component: (record) => statusBadge(record.onboard_status, 'onboard'),
+    }),
+    createTableColumn<KnowledgeSourceMetadataRecord>('is_chunk_created', 'Chunk', {
+      cell_width: 'w-28',
+      cell_data_alignment: 'center',
+      cell_header_alignment: 'center',
+      cell_custom_component: (record) => (
+        <div className="flex items-center justify-center">
+          {statusBadge(record.is_chunk_created, 'boolean')}
+          {record.onboard_status === 'Active' && (
+            <button
+              type="button"
+              onClick={() => onViewChunks(record)}
+              className="inline-flex size-8 items-center justify-center rounded-md text-indigo-600 transition-colors hover:bg-indigo-50 hover:text-indigo-800"
+              title={`View chunks for ${record.name || record.document_id}`}
+              aria-label={`View chunks for ${record.name || record.document_id}`}
+            >
+              <Orbit className="size-4" />
+            </button>
+          )}
+        </div>
+      ),
+    }),
+  ];
+}
+
 export function AdminKnowledgebase() {
-  const [records, setRecords] = useState<KnowledgebaseRecord[]>([]);
+  const [records, setRecords] = useState<KnowledgeSourceMetadataRecord[]>([]);
   const [pageNumber, setPageNumber] = useState(1);
   const [limit, setLimit] = useState(100);
   const [totalPages, setTotalPages] = useState(1);
   const [total, setTotal] = useState(0);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [isIngesting, setIsIngesting] = useState(false);
+  const [ingestionMessage, setIngestionMessage] = useState('Ready to ingest knowledge sources.');
+  const [reloadVersion, setReloadVersion] = useState(0);
+  const [selectedRecord, setSelectedRecord] = useState<KnowledgeSourceMetadataRecord | null>(null);
+  const [chunks, setChunks] = useState<KnowledgebaseRecord[]>([]);
+  const [chunkPageNumber, setChunkPageNumber] = useState(1);
+  const [chunkLimit, setChunkLimit] = useState(100);
+  const [chunkTotal, setChunkTotal] = useState(0);
+  const [chunkTotalPages, setChunkTotalPages] = useState(1);
+  const [isChunksLoading, setIsChunksLoading] = useState(false);
+  const [chunksError, setChunksError] = useState<string | null>(null);
 
   useEffect(() => {
     let isMounted = true;
@@ -33,30 +150,20 @@ export function AdminKnowledgebase() {
     const loadKnowledgebase = async () => {
       setIsLoading(true);
       setError(null);
-
       try {
-        const response = await FileService.fetchKnowledgebase(pageNumber, limit);
+        const response = await FileService.fetchKnowledgebaseMetadata(pageNumber, limit);
         const payload = response.data;
-
         if (!payload.success) {
-          throw new Error(payload.message || 'Unable to load knowledgebase records.');
+          throw new Error(payload.message || 'Unable to load knowledgebase sources.');
         }
-
-        const nextRecords = Array.isArray(payload.rows) ? payload.rows : [];
-        const nextTotal = payload.total ?? nextRecords.length;
-        const nextTotalPages = payload.total_pages
-          ?? Math.max(1, Math.ceil(nextTotal / limit));
-        const nextPage = payload.page_number ?? pageNumber;
-
         if (isMounted) {
-          setRecords(nextRecords);
-          setTotal(nextTotal);
-          setTotalPages(Math.max(1, nextTotalPages));
-          setPageNumber(nextPage);
+          setRecords(Array.isArray(payload.rows) ? payload.rows : []);
+          setTotal(payload.total ?? 0);
+          setTotalPages(Math.max(1, payload.total_pages ?? 1));
         }
       } catch (loadError) {
         if (isMounted) {
-          setError(loadError instanceof Error ? loadError.message : 'Unable to load knowledgebase records.');
+          setError(loadError instanceof Error ? loadError.message : 'Unable to load knowledgebase sources.');
         }
       } finally {
         if (isMounted) setIsLoading(false);
@@ -64,27 +171,165 @@ export function AdminKnowledgebase() {
     };
 
     void loadKnowledgebase();
-    return () => {
-      isMounted = false;
+    return () => { isMounted = false; };
+  }, [pageNumber, limit, reloadVersion]);
+
+  useEffect(() => {
+    if (!selectedRecord) return;
+
+    let isMounted = true;
+    const loadChunks = async () => {
+      setIsChunksLoading(true);
+      setChunksError(null);
+      try {
+        const response = await FileService.fetchKnowledgebaseChunks(
+          selectedRecord.document_id,
+          chunkPageNumber,
+          chunkLimit,
+        );
+        const payload = response.data;
+        if (!payload.success) {
+          throw new Error(payload.message || 'Unable to load document chunks.');
+        }
+        if (isMounted) {
+          setChunks(Array.isArray(payload.rows) ? payload.rows : []);
+          setChunkTotal(payload.total ?? 0);
+          setChunkTotalPages(Math.max(1, payload.total_pages ?? 1));
+        }
+      } catch (loadError) {
+        if (isMounted) {
+          setChunksError(loadError instanceof Error ? loadError.message : 'Unable to load document chunks.');
+        }
+      } finally {
+        if (isMounted) setIsChunksLoading(false);
+      }
     };
-  }, [pageNumber, limit]);
+
+    void loadChunks();
+    return () => { isMounted = false; };
+  }, [selectedRecord, chunkPageNumber, chunkLimit]);
+
+  const openChunks = (record: KnowledgeSourceMetadataRecord) => {
+    setChunks([]);
+    setChunkPageNumber(1);
+    setChunkTotal(0);
+    setChunkTotalPages(1);
+    setChunksError(null);
+    setSelectedRecord(record);
+  };
+
+  const startIngestion = async () => {
+    if (isIngesting) return;
+
+    setIsIngesting(true);
+    setIngestionMessage('Starting knowledge-base ingestion…');
+    try {
+      await FileService.ingestKnowledgebase((event) => {
+        setIngestionMessage(event.message);
+        if (event.refresh_table) {
+          setReloadVersion((version) => version + 1);
+        }
+        if (event.type === 'complete') {
+          setIsIngesting(false);
+          setReloadVersion((version) => version + 1);
+        }
+      });
+    } catch (ingestionError) {
+      setIngestionMessage(
+        ingestionError instanceof Error
+          ? ingestionError.message
+          : 'Knowledge-base ingestion failed.',
+      );
+    } finally {
+      setIsIngesting(false);
+    }
+  };
+
+  const sourceColumns = getSourceColumns(openChunks);
 
   return (
     <>
       {error && (
         <p className="rounded-lg border border-red-200 bg-red-50 px-4 py-2 text-sm text-red-700">{error}</p>
       )}
+      <div className="flex flex-row items-center justify-between gap-4 rounded-lg border border-slate-200 bg-white px-4 py-3">
+        <div className="flex min-w-0 flex-1 items-center gap-2">
+          {isIngesting && (
+            <LoaderCircle
+              className="size-4 shrink-0 animate-spin text-indigo-600"
+              aria-hidden="true"
+            />
+          )}
+          <p className="min-w-0 truncate text-left text-sm text-slate-600" role="status" aria-live="polite">
+            {ingestionMessage}
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => void startIngestion()}
+          disabled={isIngesting}
+          className="shrink-0 rounded-md bg-indigo-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-60"
+        >
+          {isIngesting ? 'Ingestion in progress...' : 'Sync'}
+        </button>
+      </div>
       <AdminDataTable
         records={records}
-        columns={COLUMNS}
+        columns={sourceColumns}
         pagination={{ page_number: pageNumber, limit, total, total_pages: totalPages }}
         isLoading={isLoading}
-        loadingMessage="Loading knowledgebase records…"
-        emptyMessage="No knowledgebase records found."
-        rowKey={(record, index) => String(record.chunk_id ?? record.id ?? index)}
+        loadingMessage="Loading knowledgebase sources…"
+        emptyMessage="No knowledgebase sources found."
+        rowKey={(record) => record.source_id}
         onPageChange={setPageNumber}
         onLimitChange={(nextLimit) => { setLimit(nextLimit); setPageNumber(1); }}
       />
+
+      <Dialog
+        open={Boolean(selectedRecord)}
+        onOpenChange={(open) => { if (!open) setSelectedRecord(null); }}
+      >
+        <DialogPortal>
+          <DialogBackdrop />
+          <DialogPopup className="flex h-screen w-screen max-h-none max-w-none translate-x-[-50%] translate-y-[-50%] flex-col overflow-hidden rounded-none border-0 p-0">
+            <DialogHeader className="shrink-0 border-b border-slate-200 px-6 py-4">
+              <div className="flex items-center justify-between gap-4">
+                <DialogTitle className="truncate">
+                  Chunks — {selectedRecord?.name || selectedRecord?.document_id || 'Knowledge source'}
+                </DialogTitle>
+                <DialogClose
+                  aria-label="Close chunks dialog"
+                  className="size-9 shrink-0 rounded-full border-none bg-slate-100 p-0 text-slate-500 hover:bg-slate-200"
+                >
+                  <X className="size-4" />
+                </DialogClose>
+              </div>
+            </DialogHeader>
+
+            <div className="min-h-0 flex-1 p-3">
+              {chunksError && (
+                <p className="mb-3 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{chunksError}</p>
+              )}
+              <AdminDataTable
+                records={chunks}
+                columns={CHUNK_COLUMNS}
+                pagination={{
+                  page_number: chunkPageNumber,
+                  limit: chunkLimit,
+                  total: chunkTotal,
+                  total_pages: chunkTotalPages,
+                }}
+                isLoading={isChunksLoading}
+                loadingMessage="Loading chunks…"
+                emptyMessage="No chunks found for this document."
+                rowKey={(record, index) => String(record.chunk_id ?? record.id ?? index)}
+                onPageChange={setChunkPageNumber}
+                onLimitChange={(nextLimit) => { setChunkLimit(nextLimit); setChunkPageNumber(1); }}
+              />
+            </div>
+          </DialogPopup>
+        </DialogPortal>
+      </Dialog>
     </>
   );
 }
