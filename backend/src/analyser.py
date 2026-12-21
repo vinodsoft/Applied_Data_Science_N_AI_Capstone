@@ -46,7 +46,9 @@ class LegalAnalyzer:
             if progress_callback:
                 progress_callback(data)
                     
-        doc_link_map = {doc["doc_id"]: doc["link"] for doc in SOURCE_CONFIG}
+        doc_link_map = {
+            doc["document_id"]: doc["link"] for doc in SOURCE_CONFIG
+        }
 
         logger.info(f"Starting analysis for {doc_name}")        
         emit({"type": "running", "message": f"Collecting Clauses/Rules from your document"})

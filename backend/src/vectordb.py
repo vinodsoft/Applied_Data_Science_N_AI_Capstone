@@ -1,5 +1,13 @@
 from qdrant_client import QdrantClient
-from qdrant_client.models import (Distance, Filter, VectorParams, FieldCondition, MatchValue, MatchAny)
+from qdrant_client.models import (
+    Distance,
+    FieldCondition,
+    Filter,
+    FilterSelector,
+    MatchAny,
+    MatchValue,
+    VectorParams,
+)
 from src.config import settings
 
 client: QdrantClient | None = None
@@ -57,6 +65,27 @@ def save_points(collection_name: str, points: list, batch_size: int = 50):
             points=batch
         )
     return active_client
+
+
+def delete_points_by_document_ids(collection_name: str, document_ids: list[str]):
+    """Delete existing points for selected knowledge sources without touching others."""
+    if not document_ids or not collection_exists(collection_name):
+        return
+
+    active_client = _require_db_client()
+    active_client.delete(
+        collection_name=collection_name,
+        points_selector=FilterSelector(
+            filter=Filter(
+                must=[
+                    FieldCondition(
+                        key="document_id",
+                        match=MatchAny(any=document_ids),
+                    )
+                ]
+            )
+        ),
+    )
 
 def search_points(collection_name: str, query_vector: list, limit: int = 3):
     active_client = _require_db_client()

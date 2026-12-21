@@ -3,7 +3,8 @@ import os
 import numpy as np
 import re
 from pathlib import Path
-from uuid import NAMESPACE_URL, uuid5
+import secrets
+import string
 from src.logger import getLogger
 import pymupdf
 from pypdf import PdfReader
@@ -11,6 +12,11 @@ from collections import Counter
 import pandas as pd
 
 logger = getLogger(__name__, "chunker.log")
+
+def generate_chunk_id():
+    alphabet = string.ascii_letters + string.digits
+    return "".join(secrets.choice(alphabet) for _ in range(10))
+
 
 FOOTNOTE_PREFIX = re.compile(
     r"^(?:Subs?\.|Ins?\.|Added\b|See\b|Cf\.|Rep\.|"
@@ -314,7 +320,7 @@ def get_section_records(page_records, start, end) :
 def get_chunks(source, file_path, start_sec, end_sec):
     st_page_no = source.get('start_page')
     en_page_no = source.get('end_page')
-    doc_id     = source.get('document_id')
+    document_id = source.get('document_id')
     doc_name   = source.get('name')
     doc_year   = source.get('year')
     doc_type   = source.get('document_type')
@@ -373,7 +379,7 @@ def get_chunks(source, file_path, start_sec, end_sec):
             record["pdf_page"] for record in section_records
         )
 
-        parent_id = f"{doc_id}_s{section_no}"
+        parent_id = generate_chunk_id()
 
         core_text, illustrations = split_illustrations(full_text)
 
@@ -382,7 +388,7 @@ def get_chunks(source, file_path, start_sec, end_sec):
             "chunk_id": parent_id,
             "parent_chunk_id": None,
             "chunk_type": "section",
-            "document_id": doc_id,
+            "document_id": document_id,
             "document_name": doc_name,
             "document_year": doc_year,
             "document_type":doc_type,
@@ -405,16 +411,8 @@ def get_chunks(source, file_path, start_sec, end_sec):
 
             provision_parts = split_subsections(core_text)
 
-            for part_index, part in enumerate(provision_parts, start=1):
-
-                if part["kind"] == "section_body":
-                    child_id = f"{parent_id}_body"
-
-                else:
-                    child_id = (
-                        f"{parent_id}_{part['kind']}_"
-                        f"{part['label']}_{part_index}"
-                    )
+            for part in provision_parts:
+                child_id = generate_chunk_id()
 
                 child_chunks.append({
                     **{k: parent[k] for k in [
@@ -440,9 +438,7 @@ def get_chunks(source, file_path, start_sec, end_sec):
 
 
         # Illustration children.
-        for illustration_index, illustration in enumerate(illustrations, start=1):
-
-            suffix = (illustration["label"] or str(illustration_index))
+        for illustration in illustrations:
 
             child_chunks.append({
                 **{k: parent[k] for k in [
@@ -460,7 +456,7 @@ def get_chunks(source, file_path, start_sec, end_sec):
                     "source_link"
                 ]},
 
-                "chunk_id": f"{parent_id}_illustration_{suffix}",
+                "chunk_id": generate_chunk_id(),
                 "parent_chunk_id": parent_id,
                 "chunk_type": "illustration",
                 "illustration_label": illustration["label"],

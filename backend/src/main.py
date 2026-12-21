@@ -55,14 +55,21 @@ ACTIVE_CANCEL_EVENTS: dict[str, threading.Event] = {}
 KNOWLEDGEBASE_INGESTION_LOCK = threading.Lock()
 
 
-def _run_knowledgebase_ingestion(progress_callback=None):
+def _run_knowledgebase_ingestion(
+    progress_callback=None,
+    selected_document_ids: list[str] | None = None,
+):
     try:
         ingestion_db_manager = DataManager(
             settings.SQL_DIR / "legal_ai_assistant.db",
             initialize_schema=False,
         )
         try:
-            return run_ingestion_pipeline(ingestion_db_manager, progress_callback)
+            return run_ingestion_pipeline(
+                ingestion_db_manager,
+                progress_callback,
+                selected_document_ids,
+            )
         finally:
             ingestion_db_manager.close()
     finally:
@@ -132,6 +139,54 @@ async def trigger_ingestion(request: Request, background_tasks: BackgroundTasks)
     if not admin_manager.authenticate_request(request):
         return {"success": False, "message": "Unauthorized request"}
 
+    request_body = await request.body()
+    if request_body:
+        try:
+            payload = json.loads(request_body)
+        except json.JSONDecodeError:
+            return JSONResponse(
+                status_code=400,
+                content={"success": False, "message": "Request body must be valid JSON."},
+            )
+    else:
+        payload = {}
+
+    if not isinstance(payload, dict):
+        return JSONResponse(
+            status_code=400,
+            content={"success": False, "message": "Request body must be a JSON object."},
+        )
+
+    selected_document_ids = None
+    if "document_ids" in payload:
+        document_ids = payload["document_ids"]
+        if (
+            not isinstance(document_ids, list)
+            or not document_ids
+            or any(
+                not isinstance(document_id, str) or not document_id.strip()
+                for document_id in document_ids
+            )
+        ):
+            return JSONResponse(
+                status_code=400,
+                content={"success": False, "message": "Select at least one valid document ID to sync."},
+            )
+        selected_document_ids = list(dict.fromkeys(document_ids))
+        available_ids = {
+            source["document_id"]
+            for source in db_manager.get_knowledge_sources_for_ingestion()
+        }
+        unknown_ids = set(selected_document_ids) - available_ids
+        if unknown_ids:
+            return JSONResponse(
+                status_code=400,
+                content={
+                    "success": False,
+                    "message": f"Knowledge source not found: {', '.join(sorted(unknown_ids))}",
+                },
+            )
+
     if not KNOWLEDGEBASE_INGESTION_LOCK.acquire(blocking=False):
         return JSONResponse(
             status_code=409,
@@ -139,7 +194,11 @@ async def trigger_ingestion(request: Request, background_tasks: BackgroundTasks)
         )
 
     if "text/event-stream" not in request.headers.get("accept", "").lower():
-        background_tasks.add_task(_run_knowledgebase_ingestion)
+        background_tasks.add_task(
+            _run_knowledgebase_ingestion,
+            None,
+            selected_document_ids,
+        )
         return {"status": "accepted", "message": "Pipeline processing execution initialized in the background."}
 
     loop = asyncio.get_running_loop()
@@ -150,7 +209,10 @@ async def trigger_ingestion(request: Request, background_tasks: BackgroundTasks)
 
     def run_pipeline():
         try:
-            result = _run_knowledgebase_ingestion(progress_callback)
+            result = _run_knowledgebase_ingestion(
+                progress_callback,
+                selected_document_ids,
+            )
         except Exception as exc:
             logger.exception("Knowledge-base ingestion failed")
             progress_callback({"type": "error", "message": f"Ingestion failed: {exc}"})

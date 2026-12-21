@@ -58,16 +58,18 @@ export function AdminDashboard({ adminName, onNavigate }: AdminDashboardProps) {
   if (isLoading) {
     return (
       <section className="space-y-4">
-        <div>
-          <p className="mt-1 h-5 w-40 animate-pulse rounded bg-slate-200" />
-        </div>
+        <Card className="border-0 bg-gradient-to-r from-indigo-100 to-violet-100">
+          <CardContent className="py-5">
+            <div className="h-5 w-48 animate-pulse rounded bg-indigo-300/70" />
+          </CardContent>
+        </Card>
 
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
           {[0, 1, 2, 3].map((index) => (
             <Card key={index}>
               <CardHeader className="flex-row items-center justify-between">
-                <div className="h-4 w-24 animate-pulse rounded bg-slate-200" />
                 <div className="size-9 animate-pulse rounded-lg bg-slate-200" />
+                <div className="h-4 w-24 animate-pulse rounded bg-slate-200" />
               </CardHeader>
               <CardContent>
                 <div className="h-9 w-16 animate-pulse rounded bg-slate-200" />
@@ -94,14 +96,14 @@ export function AdminDashboard({ adminName, onNavigate }: AdminDashboardProps) {
             <div className="h-5 w-28 animate-pulse rounded bg-slate-200" />
           </CardHeader>
           <CardContent className="overflow-x-auto">
-            <div className="w-full min-w-[900px]">
-              <div className="grid grid-cols-[1fr_1fr_240px_1fr_1fr] gap-3 border-b border-slate-200 px-3 py-3">
+            <div className="w-full min-w-[1000px]">
+              <div className="grid grid-cols-[1fr_1fr_240px_1fr_80px] gap-3 border-b border-slate-200 px-3 py-3">
                 {[0, 1, 2, 3, 4].map((index) => (
                   <div key={index} className="h-3 w-20 animate-pulse rounded bg-slate-200" />
                 ))}
               </div>
               {[0, 1, 2, 3].map((rowIndex) => (
-                <div key={rowIndex} className="grid grid-cols-[1fr_1fr_240px_1fr_1fr] gap-3 border-b border-slate-100 px-3 py-4 last:border-0">
+                <div key={rowIndex} className="grid grid-cols-[1fr_1fr_240px_1fr_80px] gap-3 border-b border-slate-100 px-3 py-4 last:border-0">
                   {[0, 1, 2, 3, 4].map((columnIndex) => (
                     <div key={columnIndex} className="h-4 w-full animate-pulse rounded bg-slate-200" />
                   ))}
@@ -134,9 +136,11 @@ export function AdminDashboard({ adminName, onNavigate }: AdminDashboardProps) {
 
   return (
     <section className="space-y-4">
-      <div>
-        <p className="mt-1 text-sm text-slate-600">Welcome, {adminName}.</p>
-      </div>
+      <Card className="border-0 bg-gradient-to-r from-indigo-100 to-violet-100">
+        <CardContent className="py-5">
+          <p className="text-lg font-semibold text-slate-800">Welcome, {adminName}.</p>
+        </CardContent>
+      </Card>
 
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         {counters.map(({ label, value, icon: Icon, color, menu }) => (
@@ -148,11 +152,11 @@ export function AdminDashboard({ adminName, onNavigate }: AdminDashboardProps) {
             aria-label={`Open ${label}`}
           >
             <Card className="transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md">
-              <CardHeader className="flex-row items-center justify-between">
-                <CardTitle className="text-sm text-slate-600">{label}</CardTitle>
-                <span className={`flex size-9 items-center justify-center rounded-lg ${color}`}>
+              <CardHeader className="flex h-9 w-full flex-row items-center justify-between gap-2">
+                <span className={`flex size-9 shrink-0 items-center justify-center rounded-lg ${color}`}>
                   <Icon className="size-4" />
                 </span>
+                <CardTitle className="ml-auto min-w-0 truncate whitespace-nowrap text-right text-sm text-slate-600">{label}</CardTitle>
               </CardHeader>
               <CardContent>
                 <p className="text-3xl font-bold text-slate-950">{value}</p>
@@ -194,13 +198,14 @@ export function AdminDashboard({ adminName, onNavigate }: AdminDashboardProps) {
           <CardTitle>LLM Details</CardTitle>
         </CardHeader>
         <CardContent className="overflow-x-auto">
-          <table className="w-full min-w-[900px] table-fixed text-left text-sm">
+          <table className="w-full min-w-[1000px] table-fixed text-left text-sm">
             <thead className="border-b border-slate-200 text-xs uppercase text-slate-500">
               <tr>
                 <th className="px-3 py-2 font-medium">Provider</th>
                 <th className="px-3 py-2 font-medium">Base URL</th>
                 <th className="w-[240px] px-3 py-2 font-medium">API Key</th>
                 <th className="px-3 py-2 font-medium">Default Model</th>
+                <th className="w-20 px-3 py-2 font-medium">Active</th>
               </tr>
             </thead>
             <tbody>
@@ -241,6 +246,9 @@ export function AdminDashboard({ adminName, onNavigate }: AdminDashboardProps) {
                   </td>
                   <td className="max-w-0 px-3 py-3 text-slate-600">
                     <span className="block truncate" title={llm.default_model || '—'}>{llm.default_model || '—'}</span>
+                  </td>
+                  <td className="px-3 py-3 text-slate-600 text-center">
+                    {llm.provider.toLowerCase() === dashboard.active_llm_provider.toLowerCase() ? 'Yes' : 'No'}
                   </td>
                 </tr>
               ))}

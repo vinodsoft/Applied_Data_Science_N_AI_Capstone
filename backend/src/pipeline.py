@@ -8,7 +8,14 @@ from uuid import NAMESPACE_URL, uuid5
 from src.logger import getLogger
 import pymupdf
 from src.config import settings
-from src.vectordb import collection_exists, save_points, create_collection, delete_collection, get_db_client
+from src.vectordb import (
+    collection_exists,
+    create_collection,
+    delete_collection,
+    delete_points_by_document_ids,
+    get_db_client,
+    save_points,
+)
 from src.chunker import get_chunks
 from qdrant_client.models import PointStruct
 from llm import LLMManager
@@ -112,11 +119,31 @@ def collect_documents(sources: list[dict]):
         output_file = settings.PROCESSED_DIR / doc_type / f"{_slugify(source_name)}_processed.json"
         source_path = output_file
         
+        all_chunks = None
         if output_file.exists():
-            logger.info("Processed file already exists for source '%s': %s. Reusing saved chunks.", source_name, output_file)
             with open(output_file, "r", encoding="utf-8") as f:
-                all_chunks = json.load(f)
-        else:
+                cached_chunks = json.load(f)
+
+            if isinstance(cached_chunks, list) and all(
+                isinstance(chunk, dict)
+                and chunk.get("document_id") == source["document_id"]
+                for chunk in cached_chunks
+            ):
+                logger.info(
+                    "Processed file already exists for source '%s': %s. Reusing saved chunks.",
+                    source_name,
+                    output_file,
+                )
+                all_chunks = cached_chunks
+            else:
+                logger.warning(
+                    "Processed chunks for source '%s' have a missing or mismatched "
+                    "document_id; regenerating %s.",
+                    source_name,
+                    output_file,
+                )
+
+        if all_chunks is None:
             source_path = _download_source(source)
             if source_path is None or not source_path.exists():
                 raise RuntimeError(f"Unable to download knowledge source '{source_name}'.")
@@ -278,8 +305,12 @@ def save_vectors(sources: list, recreate_collection: bool = True):
         save_points(collection_name=settings.DB_COLLECTION_NAME, points=points)
         data["vector_saved"] = True
         
-        logger.info("Saved vectors for source '%s' : %d chunks", data["name"], len(chunks), "to collection '%s'", settings.DB_COLLECTION_NAME)
-
+        logger.info(
+            "Saved vectors for source '%s' : %d chunks to collection '%s'",
+            data["name"],
+            len(chunks),
+            settings.DB_COLLECTION_NAME,
+        )
     logger.info("Finished vectorization pipeline. Total sources processed: %d", len(sources))
     return sources
 
@@ -297,32 +328,86 @@ def clear_knowledgebase_artifacts():
         delete_collection(settings.DB_COLLECTION_NAME)
 
 
-def run_ingestion_pipeline(data_manager, progress_callback=None):
+def clear_knowledge_source_artifacts(sources: list[dict]):
+    """Remove generated JSON artifacts for selected sources only."""
+    for source in sources:
+        stem = _slugify((source.get("name") or "").strip())
+        processed_directory = (
+            settings.PROCESSED_DIR
+            / _document_type_folder(str(source.get("document_type", "Act")))
+        )
+        for directory in (processed_directory, settings.EMBEDDING_DIR):
+            for suffix in ("_processed.json", "_embedding.json"):
+                for artifact in directory.rglob(f"{stem}{suffix}"):
+                    artifact.unlink()
+
+
+def run_ingestion_pipeline(
+    data_manager,
+    progress_callback=None,
+    selected_document_ids: list[str] | None = None,
+):
     """Rebuild the knowledge base from source metadata stored in SQLite."""
     def report_progress(event: dict):
         if progress_callback is not None:
             progress_callback(event)
 
-    data_manager.reset_knowledge_source_ingestion()
-    report_progress({
-        "type": "progress",
-        "stage": "metadata",
-        "refresh_table": True,
-        "message": "Knowledge-source statuses reset.",
-    })
-    report_progress({
-        "type": "progress",
-        "stage": "cleanup",
-        "message": "Clearing existing knowledge-base artifacts and vectors.",
-    })
-    clear_knowledgebase_artifacts()
-    sources = data_manager.get_knowledge_sources_for_ingestion()
+    all_sources = data_manager.get_knowledge_sources_for_ingestion()
+    if selected_document_ids is None:
+        sources = all_sources
+        data_manager.reset_knowledge_source_ingestion()
+        report_progress({
+            "type": "progress",
+            "stage": "metadata",
+            "refresh_table": True,
+            "message": "Knowledge-source statuses reset.",
+        })
+        report_progress({
+            "type": "progress",
+            "stage": "cleanup",
+            "message": "Clearing existing knowledge-base artifacts and vectors.",
+        })
+        clear_knowledgebase_artifacts()
+    else:
+        selected_ids = set(selected_document_ids)
+        if not selected_ids:
+            raise ValueError("Select at least one knowledge source to sync.")
+
+        available_ids = {source.get("document_id") for source in all_sources}
+        unknown_ids = selected_ids - available_ids
+        if unknown_ids:
+            raise ValueError(
+                f"Knowledge source not found: {', '.join(sorted(unknown_ids))}"
+            )
+
+        sources = [
+            source for source in all_sources
+            if source.get("document_id") in selected_ids
+        ]
+        report_progress({
+            "type": "progress",
+            "stage": "cleanup",
+            "message": "Clearing selected knowledge-base artifacts and vectors.",
+        })
+        clear_knowledge_source_artifacts(sources)
+        delete_points_by_document_ids(
+            settings.DB_COLLECTION_NAME,
+            list(selected_ids),
+        )
+        for source in sources:
+            data_manager.update_knowledge_source_ingestion(
+                source["source_id"],
+                is_chunk_created=0,
+                is_embedding_created=0,
+                onboard_status="Inactive",
+            )
 
     processed_count = 0
     failed_count = 0
+    print(f"sources", sources)
     for source_index, source in enumerate(sources, start=1):
         source_id = source["source_id"]
-        source_name = source.get("name") or source.get("doc_id") or source_id
+        source_name = source.get("name") or source.get("document_id") or source_id
         data_manager.update_knowledge_source_ingestion(
             source_id,
             created_at=time.time(),
@@ -331,17 +416,18 @@ def run_ingestion_pipeline(data_manager, progress_callback=None):
         report_progress({
             "type": "progress",
             "stage": "metadata",
-            "document_id": source.get("doc_id"),
+            "document_id": source.get("document_id"),
             "refresh_table": True,
             "message": f"Knowledge-source entry updated: {source_name} is Pending.",
         })
         report_progress({
             "type": "progress",
             "stage": "source",
-            "document_id": source.get("doc_id"),
+            "document_id": source.get("document_id"),
             "message": f"Starting {source_name} ({source_index}/{len(sources)}).",
         })
 
+        
         try:
             chunk_report = collect_documents([source])
             if not chunk_report["sources"]:
@@ -357,14 +443,14 @@ def run_ingestion_pipeline(data_manager, progress_callback=None):
             report_progress({
                 "type": "progress",
                 "stage": "metadata",
-                "document_id": source.get("doc_id"),
+                "document_id": source.get("document_id"),
                 "refresh_table": True,
                 "message": f"Knowledge-source entry updated: chunks created for {source_name}.",
             })
             report_progress({
                 "type": "progress",
                 "stage": "chunking",
-                "document_id": source.get("doc_id"),
+                "document_id": source.get("document_id"),
                 "message": f"Chunking complete for {source_name}: {source_data['chunks']} chunks.",
             })
 
@@ -383,14 +469,14 @@ def run_ingestion_pipeline(data_manager, progress_callback=None):
             report_progress({
                 "type": "progress",
                 "stage": "metadata",
-                "document_id": source.get("doc_id"),
+                "document_id": source.get("document_id"),
                 "refresh_table": True,
                 "message": f"Knowledge-source entry updated: embeddings created for {source_name}.",
             })
             report_progress({
                 "type": "progress",
                 "stage": "embedding",
-                "document_id": source.get("doc_id"),
+                "document_id": source.get("document_id"),
                 "message": f"Embedding complete for {source_name}.",
             })
 
@@ -406,7 +492,7 @@ def run_ingestion_pipeline(data_manager, progress_callback=None):
             report_progress({
                 "type": "progress",
                 "stage": "metadata",
-                "document_id": source.get("doc_id"),
+                "document_id": source.get("document_id"),
                 "refresh_table": True,
                 "message": f"Knowledge-source entry updated: {source_name} is Active.",
             })
@@ -414,7 +500,7 @@ def run_ingestion_pipeline(data_manager, progress_callback=None):
             report_progress({
                 "type": "progress",
                 "stage": "vectorization",
-                "document_id": source.get("doc_id"),
+                "document_id": source.get("document_id"),
                 "message": f"Vectorization complete for {source_name}.",
             })
         except Exception as exc:
@@ -425,7 +511,7 @@ def run_ingestion_pipeline(data_manager, progress_callback=None):
             report_progress({
                 "type": "progress",
                 "stage": "metadata",
-                "document_id": source.get("doc_id"),
+                "document_id": source.get("document_id"),
                 "refresh_table": True,
                 "message": f"Knowledge-source entry updated: {source_name} is Inactive.",
             })
@@ -434,7 +520,7 @@ def run_ingestion_pipeline(data_manager, progress_callback=None):
             report_progress({
                 "type": "error",
                 "stage": "ingestion",
-                "document_id": source.get("doc_id"),
+                "document_id": source.get("document_id"),
                 "message": f"Ingestion failed for {source_name}: {exc}",
             })
 

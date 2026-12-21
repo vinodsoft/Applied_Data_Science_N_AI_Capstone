@@ -7,7 +7,8 @@ import {
 } from '@/services/FileService';
 import { AdminDataTable } from '@/components/admin-table';
 import { createTableColumn } from '@/components/admin-table-config';
-import { Badge } from '@/components/ui/badge';
+import { Badge } from '@/components/ui/badge'; 
+import { Checkbox } from './ui/checkbox';
 import {
   Dialog,
   DialogBackdrop,
@@ -17,6 +18,7 @@ import {
   DialogPortal,
   DialogTitle,
 } from '@/components/ui/dialog';
+import { Button } from "@/components/ui/button";
 
 const CHUNK_COLUMNS = [
   createTableColumn<KnowledgebaseRecord>('chunk_id', 'Chunk ID', { cell_width: 'w-28' }),
@@ -49,8 +51,26 @@ function statusBadge(value: string, type: 'boolean' | 'onboard') {
   return <Badge className={className}>{value}</Badge>;
 }
 
-function getSourceColumns(onViewChunks: (record: KnowledgeSourceMetadataRecord) => void) {
+function getSourceColumns(
+  onViewChunks: (record: KnowledgeSourceMetadataRecord) => void,
+  selectedDocumentIds: string[],
+  onToggleSelection: (documentId: string) => void,
+) {
   return [
+    createTableColumn<KnowledgeSourceMetadataRecord>('sync_selection', 'Select', {
+      cell_width: 'w-20',
+      cell_header_alignment: 'left',
+      cell_data_alignment: 'left',
+      cell_custom_component: (record) => (
+        <Checkbox
+          // type="checkbox"
+          checked={selectedDocumentIds.includes(record.document_id)}
+          onCheckedChange={() => onToggleSelection(record.document_id)}
+          aria-label={`Select ${record.name || record.document_id} for sync`}
+          className="size-4 cursor-pointer accent-indigo-600"
+        />
+      ),
+    }),
     createTableColumn<KnowledgeSourceMetadataRecord>('name', 'Name', {
       cell_width: 'w-64',
       cell_header_alignment: 'left',
@@ -65,12 +85,12 @@ function getSourceColumns(onViewChunks: (record: KnowledgeSourceMetadataRecord) 
       cell_data_alignment: 'center',
     }),
     createTableColumn<KnowledgeSourceMetadataRecord>('link', 'Link', {
-      cell_width: 'w-auto',
+      cell_width: 'w-5',
       cell_data_alignment: 'center',
       cell_header_alignment: 'center',
       cell_custom_component: (record) => record.link ? (
         <a
-          className="text-indigo-600 underline-offset-2 hover:underline text-center"
+          className="text-indigo-600 hover:underline sm:text-center doc_link-icon-btn"
           href={record.link}
           target="_blank"
           rel="noopener noreferrer"
@@ -80,11 +100,11 @@ function getSourceColumns(onViewChunks: (record: KnowledgeSourceMetadataRecord) 
       ) : '—',
     }),
     createTableColumn<KnowledgeSourceMetadataRecord>('start_page', 'Start Page', {
-      cell_width: 'w-28',
+      cell_width: 'w-20',
       cell_data_alignment: 'center',
     }),
     createTableColumn<KnowledgeSourceMetadataRecord>('end_page', 'End Page', {
-      cell_width: 'w-28',
+      cell_width: 'w-20',
       cell_data_alignment: 'center',
     }),
     createTableColumn<KnowledgeSourceMetadataRecord>('skip_pages', 'Skip Pages', {
@@ -133,6 +153,7 @@ export function AdminKnowledgebase() {
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [isIngesting, setIsIngesting] = useState(false);
+  const [selectedDocumentIds, setSelectedDocumentIds] = useState<string[]>([]);
   const [ingestionMessage, setIngestionMessage] = useState('Ready to ingest knowledge sources.');
   const [reloadVersion, setReloadVersion] = useState(0);
   const [selectedRecord, setSelectedRecord] = useState<KnowledgeSourceMetadataRecord | null>(null);
@@ -143,6 +164,15 @@ export function AdminKnowledgebase() {
   const [chunkTotalPages, setChunkTotalPages] = useState(1);
   const [isChunksLoading, setIsChunksLoading] = useState(false);
   const [chunksError, setChunksError] = useState<string | null>(null);
+
+  const toggleDocumentSelection = (documentId: string) => {
+    console.log('..currentSelection', documentId);
+    setSelectedDocumentIds((currentSelection) => (
+      currentSelection.includes(documentId)
+        ? currentSelection.filter((selectedId) => selectedId !== documentId)
+        : [...currentSelection, documentId]
+    ));
+  };
 
   useEffect(() => {
     let isMounted = true;
@@ -220,11 +250,15 @@ export function AdminKnowledgebase() {
 
   const startIngestion = async () => {
     if (isIngesting) return;
+    if (selectedDocumentIds.length === 0) {
+      window.alert('Please select at least one document to sync.');
+      return;
+    }
 
     setIsIngesting(true);
     setIngestionMessage('Starting knowledge-base ingestion…');
     try {
-      await FileService.ingestKnowledgebase((event) => {
+      await FileService.ingestKnowledgebase(selectedDocumentIds, (event) => {
         setIngestionMessage(event.message);
         if (event.refresh_table) {
           setReloadVersion((version) => version + 1);
@@ -245,7 +279,7 @@ export function AdminKnowledgebase() {
     }
   };
 
-  const sourceColumns = getSourceColumns(openChunks);
+  const sourceColumns = getSourceColumns(openChunks, selectedDocumentIds, toggleDocumentSelection);
 
   return (
     <>
@@ -264,14 +298,14 @@ export function AdminKnowledgebase() {
             {ingestionMessage}
           </p>
         </div>
-        <button
+        <Button
           type="button"
           onClick={() => void startIngestion()}
           disabled={isIngesting}
-          className="shrink-0 rounded-md bg-indigo-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-60"
+          className="cursor-pointer"
         >
           {isIngesting ? 'Ingestion in progress...' : 'Sync'}
-        </button>
+        </Button>
       </div>
       <AdminDataTable
         records={records}

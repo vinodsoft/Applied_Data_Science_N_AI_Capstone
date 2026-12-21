@@ -1,3 +1,4 @@
+from contextlib import contextmanager
 import datetime
 import hashlib
 import hmac
@@ -6,159 +7,177 @@ import os
 import secrets
 import sqlite3
 import time
+import threading
 from typing import Dict, Any, List
 from uuid import NAMESPACE_URL, uuid5
-
 from src.config import SOURCE_CONFIG
 
 class DataManager:
-    def __init__(self, DB_PATH, initialize_schema: bool = True):
+    def __init__(self, DB_PATH, initialize_schema: bool = True): 
+        self._lock = threading.RLock()
         self.sql_conn = sqlite3.connect(DB_PATH, check_same_thread=False)
         self.sql_conn.row_factory = sqlite3.Row
-        self.cursor = self.sql_conn.cursor()
+        # self.cursor = self.sql_conn.cursor()
+        with self._lock:
+            self.sql_conn.execute("PRAGMA journal_mode=WAL;")
+            self.sql_conn.execute("PRAGMA busy_timeout=5000;")
+            
         if initialize_schema:
             self._init_sqlite_tables()
 
+    @contextmanager
+    def _cursor(self):
+        """Thread-safe context manager providing an isolated cursor per operation."""
+        with self._lock:
+            cur = self.sql_conn.cursor()
+            try:
+                yield cur
+            finally:
+                cur.close()
+                
     def close(self):
-        self.cursor.close()
-        self.sql_conn.close()
+        with self._lock:
+            self.sql_conn.close()
         
     def _init_sqlite_tables(self):
         """Creates the session and metadata schema if they do not exist."""
-        
-        self.cursor.execute('''
-            CREATE TABLE IF NOT EXISTS user_sessions (
-                session_id TEXT PRIMARY KEY,
-                ip_address TEXT,
-                browser_agent TEXT,
-                ai_model VARCHAR(255),
-                created_at REAL
-            )
-        ''')
-        
-        self.cursor.execute('''
-            CREATE TABLE IF NOT EXISTS doc_metadata (
-                document_id TEXT PRIMARY KEY,
-                session_id TEXT,
-                original_name TEXT,
-                file_name TEXT,
-                file_size_bytes INTEGER,
-                file_path TEXT,
-                collection_name TEXT,
-                pages_count INTEGER,
-                timestamp REAL,
-                FOREIGN KEY (session_id) REFERENCES user_sessions(session_id)
-            )
-        ''')
-        self.cursor.execute('''
-            CREATE TABLE IF NOT EXISTS knowledge_source_metadata (
-                source_id TEXT PRIMARY KEY,
-                document_type TEXT,
-                document_id TEXT,
-                name TEXT,
-                year TEXT,
-                link TEXT,
-                start_page INTEGER,
-                end_page INTEGER DEFAULT NULL,
-                skip_pages TEXT,
-                start_section_no TEXT DEFAULT NULL,
-                end_section_no TEXT DEFAULT NULL,
-                created_at REAL,
-                is_chunk_created INTEGER NOT NULL DEFAULT 0,
-                is_embedding_created INTEGER NOT NULL DEFAULT 0,
-                onboard_status TEXT NOT NULL DEFAULT 'Inactive' CHECK (onboard_status IN ('Inactive', 'Pending', 'Active'))
-            )
-        ''')
-        self.cursor.execute(
-            "SELECT 1 FROM knowledge_source_metadata LIMIT 1"
-        )
-        if self.cursor.fetchone() is None:
-            for source in SOURCE_CONFIG:
-                skip_pages = source.get("skip_pages")
-                if skip_pages is not None and not isinstance(skip_pages, str):
-                    skip_pages = json.dumps(skip_pages)
-                self.cursor.execute(
-                    """
-                    INSERT INTO knowledge_source_metadata (
-                        source_id, document_type, document_id, name, year, link,
-                        start_page, end_page, skip_pages, start_section_no,
-                        end_section_no, created_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    """,
-                    (
-                        str(uuid5(NAMESPACE_URL, source["doc_id"])),
-                        source.get("document_type"),
-                        source.get("doc_id"),
-                        source.get("name"),
-                        source.get("year"),
-                        source.get("link"),
-                        source.get("start_page"),
-                        source.get("end_page"),
-                        skip_pages,
-                        source.get("start_section_no"),
-                        source.get("end_section_no"),
-                        time.time(),
-                    ),
+        with self._cursor() as cur:
+            cur.execute('''
+                CREATE TABLE IF NOT EXISTS user_sessions (
+                    session_id TEXT PRIMARY KEY,
+                    ip_address TEXT,
+                    browser_agent TEXT,
+                    ai_model VARCHAR(255),
+                    created_at REAL
                 )
+            ''')
         
-        self.cursor.execute('''
-            CREATE TABLE IF NOT EXISTS admin_users (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                username TEXT NOT NULL UNIQUE,
-                password_hash TEXT NOT NULL,
-                name TEXT,
-                token TEXT DEFAULT NULL,
-                token_expire_at TEXT DEFAULT NULL,
-                created_at REAL NOT NULL
-            )
-        ''')
+            cur.execute('''
+                CREATE TABLE IF NOT EXISTS doc_metadata (
+                    document_id TEXT PRIMARY KEY,
+                    session_id TEXT,
+                    original_name TEXT,
+                    file_name TEXT,
+                    file_size_bytes INTEGER,
+                    file_path TEXT,
+                    collection_name TEXT,
+                    pages_count INTEGER,
+                    timestamp REAL,
+                    FOREIGN KEY (session_id) REFERENCES user_sessions(session_id)
+                )
+            ''')
+            cur.execute('''
+                CREATE TABLE IF NOT EXISTS knowledge_source_metadata (
+                    source_id TEXT PRIMARY KEY,
+                    document_type TEXT,
+                    document_id TEXT,
+                    name TEXT,
+                    year TEXT,
+                    link TEXT,
+                    start_page INTEGER,
+                    end_page INTEGER DEFAULT NULL,
+                    skip_pages TEXT,
+                    start_section_no TEXT DEFAULT NULL,
+                    end_section_no TEXT DEFAULT NULL,
+                    created_at REAL,
+                    is_chunk_created INTEGER NOT NULL DEFAULT 0,
+                    is_embedding_created INTEGER NOT NULL DEFAULT 0,
+                    onboard_status TEXT NOT NULL DEFAULT 'Inactive' CHECK (onboard_status IN ('Inactive', 'Pending', 'Active'))
+                )
+            ''')
+            
+            for source in SOURCE_CONFIG: 
+                document_id = source.get("document_id")
+                cur.execute(
+                    "SELECT 1 FROM knowledge_source_metadata WHERE document_id = ? LIMIT 1",
+                (document_id,),
+                )
+                if cur.fetchone() is None:
+                    skip_pages = source.get("skip_pages")
+                    if skip_pages is not None and not isinstance(skip_pages, str):
+                        skip_pages = json.dumps(skip_pages)
+                    cur.execute(
+                        """
+                        INSERT INTO knowledge_source_metadata (
+                            source_id, document_type, document_id, name, year, link,
+                            start_page, end_page, skip_pages, start_section_no,
+                            end_section_no, created_at
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            str(uuid5(NAMESPACE_URL, source["document_id"])),
+                            source.get("document_type"),
+                            source.get("document_id"),
+                            source.get("name"),
+                            source.get("year"),
+                            source.get("link"),
+                            source.get("start_page"),
+                            source.get("end_page"),
+                            skip_pages,
+                            source.get("start_section_no"),
+                            source.get("end_section_no"),
+                            time.time(),
+                        ),
+                    )
+            
+            cur.execute('''
+                CREATE TABLE IF NOT EXISTS admin_users (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    username TEXT NOT NULL UNIQUE,
+                    password_hash TEXT NOT NULL,
+                    name TEXT,
+                    token TEXT DEFAULT NULL,
+                    token_expire_at TEXT DEFAULT NULL,
+                    created_at REAL NOT NULL
+                )
+            ''')
 
-        self.cursor.execute("PRAGMA table_info(admin_users)")
-        existing_columns = {row["name"] for row in self.cursor.fetchall()}
-        for column, definition in (
-            ("name", "TEXT"),
-            ("token", "TEXT DEFAULT NULL"),
-            ("token_expire_at", "TEXT DEFAULT NULL"),
-        ):
-            if column not in existing_columns:
-                self.cursor.execute(
-                    f"ALTER TABLE admin_users ADD COLUMN {column} {definition}"
+            cur.execute("PRAGMA table_info(admin_users)")
+            existing_columns = {row["name"] for row in cur.fetchall()}
+            for column, definition in (
+                ("name", "TEXT"),
+                ("token", "TEXT DEFAULT NULL"),
+                ("token_expire_at", "TEXT DEFAULT NULL"),
+            ):
+                if column not in existing_columns:
+                    cur.execute(
+                        f"ALTER TABLE admin_users ADD COLUMN {column} {definition}"
+                    )
+
+            cur.execute(
+                "SELECT id FROM admin_users WHERE username = ?",
+                ("admin",)
+            )
+            if cur.fetchone() is None:
+                password_hash = self.hash_password("Admin@123")
+                cur.execute(
+                    "INSERT INTO admin_users (username, password_hash, name, token, token_expire_at, created_at) VALUES (?, ?, ?, NULL, NULL, ?)",
+                    ("admin", password_hash, "Admin", time.time())
+                )
+            else:
+                cur.execute(
+                    "UPDATE admin_users SET name = 'Admin' WHERE username = 'admin' AND (name IS NULL OR name = '')"
                 )
 
-        self.cursor.execute(
-            "SELECT id FROM admin_users WHERE username = ?",
-            ("admin",)
-        )
-        if self.cursor.fetchone() is None:
-            password_hash = self.hash_password("Admin@123")
-            self.cursor.execute(
-                "INSERT INTO admin_users (username, password_hash, name, token, token_expire_at, created_at) VALUES (?, ?, ?, NULL, NULL, ?)",
-                ("admin", password_hash, "Admin", time.time())
-            )
-        else:
-            self.cursor.execute(
-                "UPDATE admin_users SET name = 'Admin' WHERE username = 'admin' AND (name IS NULL OR name = '')"
-            )
-
-        self.cursor.execute('''
-            CREATE TABLE IF NOT EXISTS contract_chunks (
-                document_id TEXT NOT NULL,
-                chunk_id TEXT NOT NULL,
-                parent_chunk_id TEXT,
-                chunk_type TEXT NOT NULL,
-                number TEXT,
-                title TEXT,
-                content TEXT NOT NULL,
-                page_start INTEGER,
-                page_end INTEGER,
-                hierarchy_path TEXT,
-                PRIMARY KEY (document_id, chunk_id),
-                FOREIGN KEY (document_id, parent_chunk_id)
-                    REFERENCES contract_chunks(document_id, chunk_id)
-            )
-        ''')
-        
-        self.sql_conn.commit()
+            cur.execute('''
+                CREATE TABLE IF NOT EXISTS contract_chunks (
+                    document_id TEXT NOT NULL,
+                    chunk_id TEXT NOT NULL,
+                    parent_chunk_id TEXT,
+                    chunk_type TEXT NOT NULL,
+                    number TEXT,
+                    title TEXT,
+                    content TEXT NOT NULL,
+                    page_start INTEGER,
+                    page_end INTEGER,
+                    hierarchy_path TEXT,
+                    PRIMARY KEY (document_id, chunk_id),
+                    FOREIGN KEY (document_id, parent_chunk_id)
+                        REFERENCES contract_chunks(document_id, chunk_id)
+                )
+            ''')
+            
+            self.sql_conn.commit()
 
     @staticmethod
     def hash_password(password: str) -> str:
@@ -185,12 +204,13 @@ class DataManager:
             return False
 
     def authenticate_admin(self, username: str, password: str):
-        """Authenticates an admin and returns a public user record on success."""
-        self.cursor.execute(
-            "SELECT id, username, password_hash, name, created_at FROM admin_users WHERE username = ?",
-            (username,),
-        )
-        row = self.cursor.fetchone()
+        """Authenticates an admin and returns a public user record on success.""" 
+        with self._cursor() as cur:
+            cur.execute(
+                "SELECT id, username, password_hash, name, created_at FROM admin_users WHERE username = ?",
+                (username,),
+            )
+            row = cur.fetchone()
         if row is None or not self.verify_password(password, row["password_hash"]):
             return None
         return {
@@ -204,39 +224,42 @@ class DataManager:
         """Creates a one-hour login token and updates the admin record."""
         token = secrets.token_urlsafe(48)
         expires_at = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(hours=1)
-        expires_at_text = expires_at.isoformat()
-        self.cursor.execute(
-            "UPDATE admin_users SET token = ?, token_expire_at = ? WHERE id = ?",
-            (token, expires_at_text, admin_id),
-        )
-        self.sql_conn.commit()
+        expires_at_text = expires_at.isoformat() 
+        with self._cursor() as cur:
+            cur.execute(
+                "UPDATE admin_users SET token = ?, token_expire_at = ? WHERE id = ?",
+                (token, expires_at_text, admin_id),
+            )
+            self.sql_conn.commit()
         return token, expires_at_text
 
     def logout_admin(self, token: str) -> bool:
         """Clears the login token and expiry for the matching admin."""
         if not token:
-            return False
-        self.cursor.execute(
-            "UPDATE admin_users SET token = NULL, token_expire_at = NULL WHERE token = ?",
-            (token,),
-        )
-        self.sql_conn.commit()
-        return self.cursor.rowcount > 0
+            return False 
+        with self._cursor() as cur:
+            cur.execute(
+                "UPDATE admin_users SET token = NULL, token_expire_at = NULL WHERE token = ?",
+                (token,),
+            )
+            self.sql_conn.commit()
+            return cur.rowcount > 0
 
     def get_admin_by_token(self, token: str):
         """Return an active admin for a valid, unexpired login token."""
         if not token:
-            return None
-        self.cursor.execute(
-            """
-            SELECT id, username, name
-            FROM admin_users
-            WHERE token = ? AND token_expire_at IS NOT NULL
-              AND datetime(token_expire_at) > datetime('now')
-            """,
-            (token,),
-        )
-        row = self.cursor.fetchone()
+            return None 
+        with self._cursor() as cur:
+            cur.execute(
+                """
+                SELECT id, username, name
+                FROM admin_users
+                WHERE token = ? AND token_expire_at IS NOT NULL
+                AND datetime(token_expire_at) > datetime('now')
+                """,
+                (token,),
+            )
+            row = cur.fetchone()
         if row is None:
             return None
         return {
@@ -250,32 +273,32 @@ class DataManager:
         
         raw_str = f"{ip_address}-{user_agent}"
         session_id = hashlib.sha256(raw_str.encode('utf-8')).hexdigest()
-        
-        self.cursor.execute(
-            "INSERT OR IGNORE INTO user_sessions (session_id, ip_address, browser_agent, created_at) VALUES (?, ?, ?, ?)",
-            (session_id, ip_address, user_agent, time.time())
-        )
-        self.sql_conn.commit()
+        with self._cursor() as cur:
+            cur.execute(
+                "INSERT OR IGNORE INTO user_sessions (session_id, ip_address, browser_agent, created_at) VALUES (?, ?, ?, ?)",
+                (session_id, ip_address, user_agent, time.time())
+            )
+            self.sql_conn.commit()
         return session_id
     
     def get_session_model(self, session_id: str):
         """Retrieves the AI model associated with a session."""
-        
-        self.cursor.execute(
-            "SELECT ai_model FROM user_sessions WHERE session_id = ?",
-            (session_id,)
-        )
-        row = self.cursor.fetchone()
-        return row["ai_model"] if row else None
+        with self._cursor() as cur:
+            cur.execute(
+                "SELECT ai_model FROM user_sessions WHERE session_id = ?",
+                (session_id,)
+            )
+            row = cur.fetchone()
+        return row["ai_model"] if row is not None else None
     
     def update_session_model(self, session_id: str, ai_model: str):
         """Updates the AI model associated with a session."""
-        
-        self.cursor.execute(
-            "UPDATE user_sessions SET ai_model = ? WHERE session_id = ?",
-            (ai_model, session_id)
-        )
-        self.sql_conn.commit()
+        with self._cursor() as cur:
+            cur.execute(
+                "UPDATE user_sessions SET ai_model = ? WHERE session_id = ?",
+                (ai_model, session_id)
+            )
+            self.sql_conn.commit()
         
     def generate_document_id(self, filename: str):
         """Generates a unique document ID based on the filename and current timestamp."""
@@ -283,150 +306,161 @@ class DataManager:
     
     def register_document(self, session_id: str, document_id:str, original_name: str, file_size: int, file_path: str, file_name: str, collection_name: str, pages_count:int):
         """Logs file metadata to SQLite and returns a tracking document_id."""       
-        
-        self.cursor.execute('''
-            INSERT INTO doc_metadata (document_id, session_id, original_name, file_size_bytes, file_path, file_name, collection_name, pages_count, timestamp)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-        ''', (document_id, session_id, original_name, file_size, file_path, file_name, collection_name, pages_count, time.time()))
-        self.sql_conn.commit()        
+        with self._cursor() as cur:
+            cur.execute('''
+                INSERT INTO doc_metadata (document_id, session_id, original_name, file_size_bytes, file_path, file_name, collection_name, pages_count, timestamp)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ''', (document_id, session_id, original_name, file_size, file_path, file_name, collection_name, pages_count, time.time()))
+            self.sql_conn.commit()        
         return document_id
 
     def get_documents_by_session(self, session_id: str, collection_name: str = None): # -> List[Dict[str, Any]]
         """Retrieves all tracked document files for an isolated session, optionally filtered by collection name."""
-        
-        if collection_name:
-            self.cursor.execute("SELECT * FROM doc_metadata WHERE session_id = ? AND collection_name = ?", (session_id, collection_name))
-        else:
-            self.cursor.execute("SELECT * FROM doc_metadata WHERE session_id = ?", (session_id,))
-        rows = self.cursor.fetchall()
-        return [dict(row) for row in rows]
+        with self._cursor() as cur:
+            if collection_name:
+                cur.execute("SELECT * FROM doc_metadata WHERE session_id = ? AND collection_name = ?", (session_id, collection_name))
+            else:
+                cur.execute("SELECT * FROM doc_metadata WHERE session_id = ?", (session_id,))
+            rows = cur.fetchall()
+        return [dict(row) for row in rows] if rows is not None else []
 
     def get_document(self, document_id:str):
         """Retrieves document by document_id."""
-        self.cursor.execute("SELECT * FROM doc_metadata WHERE document_id = ?", (document_id,))
-        rows = self.cursor.fetchone()
-        return dict(rows)
+        with self._cursor() as cur:
+            cur.execute("SELECT * FROM doc_metadata WHERE document_id = ?", (document_id,))
+            rows = cur.fetchone()
+        return dict(rows) if rows is not None else None
     
     def get_user_session_count(self) : 
-        """Retrieves count of visitors"""
-        self.cursor.execute("SELECT COUNT(*) AS total_sessions  FROM user_sessions")
-        rows = self.cursor.fetchone()
-        dicr = dict(rows)
-        return dicr.get('total_sessions')
+        """Retrieves count of visitors""" 
+        with self._cursor() as cur:
+            cur.execute("SELECT COUNT(*) AS total_sessions  FROM user_sessions")
+            rows = cur.fetchone()
+            dicr = dict(rows)
+        
+        return dicr.get('total_sessions') if dicr is not None else 0
 
     def get_user_sessions(self, page_number: int, limit: int):
         """Returns a paginated list of user sessions ordered by creation time."""
-        offset = (page_number - 1) * limit
-        self.cursor.execute("SELECT COUNT(*) AS total_sessions FROM user_sessions")
-        total = dict(self.cursor.fetchone()).get("total_sessions", 0)
-        self.cursor.execute(
-            """
-            SELECT session_id, ip_address, browser_agent, ai_model,
-                   strftime('%d-%m-%Y %H:%M:%S', created_at, 'unixepoch', 'localtime') AS created_at
-            FROM user_sessions
-            ORDER BY created_at DESC
-            LIMIT ? OFFSET ?
-            """,
-            (limit, offset),
-        )
-        rows = [dict(row) for row in self.cursor.fetchall()]
-        return {"total": total, "rows": rows}
+        offset = (page_number - 1) * limit 
+        with self._cursor() as cur:
+            cur.execute("SELECT COUNT(*) AS total_sessions FROM user_sessions")
+            total = dict(cur.fetchone()).get("total_sessions", 0)
+            cur.execute(
+                """
+                SELECT session_id, ip_address, browser_agent, ai_model,
+                    strftime('%d-%m-%Y %H:%M:%S', created_at, 'unixepoch', 'localtime') AS created_at
+                FROM user_sessions
+                ORDER BY created_at DESC
+                LIMIT ? OFFSET ?
+                """,
+                (limit, offset),
+            )
+            rows = [dict(row) for row in cur.fetchall()]
+        return {"total": total, "rows": rows} if rows is not None else {"total": 0, "rows": []}
     
     def get_user_upload_count(self) : 
         """Retrieves count of uploaded documents"""
-        self.cursor.execute("SELECT COUNT(*) AS total_uploads  FROM doc_metadata")
-        rows = self.cursor.fetchone()
-        dicr = dict(rows)
-        return dicr.get('total_uploads')
+        with self._cursor() as cur:
+            cur.execute("SELECT COUNT(*) AS total_uploads  FROM doc_metadata")
+            rows = cur.fetchone()
+            dicr = dict(rows)
+        return dicr.get('total_uploads') if dicr is not None else 0
     
     def get_admin_user_count(self) : 
-        """Retrieves count of admin users"""
-        self.cursor.execute("SELECT COUNT(*) AS total_users  FROM admin_users")
-        rows = self.cursor.fetchone()
-        dicr = dict(rows)
-        return dicr.get('total_users')
+        """Retrieves count of admin users""" 
+        with self._cursor() as cur:
+            cur.execute("SELECT COUNT(*) AS total_users  FROM admin_users")
+            rows = cur.fetchone()
+            dicr = dict(rows) 
+        return dicr.get('total_users') if dicr is not None else 0;
 
     def get_contracts(self, page_number: int, limit: int):
         """Returns paginated document metadata without internal file paths."""
-        offset = (page_number - 1) * limit
-        self.cursor.execute("SELECT COUNT(*) AS total_contracts FROM doc_metadata")
-        total = dict(self.cursor.fetchone()).get("total_contracts", 0)
-        self.cursor.execute(
-            """
-            SELECT document_id, session_id, original_name, file_size_bytes,
-                   file_name, collection_name, pages_count,
-                   strftime('%d-%m-%Y %H:%M:%S', timestamp, 'unixepoch', 'localtime') AS timestamp
-            FROM doc_metadata
-            ORDER BY timestamp DESC
-            LIMIT ? OFFSET ?
-            """,
-            (limit, offset),
-        )
-        rows = [dict(row) for row in self.cursor.fetchall()]
-        return {"total": total, "rows": rows}
+        offset = (page_number - 1) * limit 
+        with self._cursor() as cur:
+            cur.execute("SELECT COUNT(*) AS total_contracts FROM doc_metadata")
+            total = dict(cur.fetchone()).get("total_contracts", 0)
+            cur.execute(
+                """
+                SELECT document_id, session_id, original_name, file_size_bytes,
+                    file_name, collection_name, pages_count,
+                    strftime('%d-%m-%Y %H:%M:%S', timestamp, 'unixepoch', 'localtime') AS timestamp
+                FROM doc_metadata
+                ORDER BY timestamp DESC
+                LIMIT ? OFFSET ?
+                """,
+                (limit, offset),
+            )
+            rows = [dict(row) for row in cur.fetchall()]
+        return {"total": total, "rows": rows} if rows is not None else {"total": 0, "rows": 0}
 
     def get_knowledge_source_metadata(self, page_number: int, limit: int):
         """Returns a formatted, paginated list of configured knowledge sources."""
-        offset = (page_number - 1) * limit
-        self.cursor.execute(
-            "SELECT COUNT(*) AS total FROM knowledge_source_metadata"
-        )
-        total = self.cursor.fetchone()["total"]
-        self.cursor.execute(
-            """
-            SELECT source_id, document_type, document_id, name, year, link,
-                   start_page, end_page, skip_pages, start_section_no,
-                   end_section_no,
-                   strftime(
-                       '%d-%m-%Y %H:%M:%S',
-                       created_at,
-                       'unixepoch',
-                       'localtime'
-                   ) AS created_at,
-                   CASE WHEN is_chunk_created = 1 THEN 'Yes' ELSE 'No' END
-                       AS is_chunk_created,
-                   CASE WHEN is_embedding_created = 1 THEN 'Yes' ELSE 'No' END
-                       AS is_embedding_created,
-                   onboard_status
-            FROM knowledge_source_metadata
-            ORDER BY knowledge_source_metadata.created_at DESC, source_id
-            LIMIT ? OFFSET ?
-            """,
-            (limit, offset),
-        )
-        rows = [dict(row) for row in self.cursor.fetchall()]
-        return {"total": total, "rows": rows}
+        offset = (page_number - 1) * limit 
+        with self._cursor() as cur:
+            cur.execute(
+                "SELECT COUNT(*) AS total FROM knowledge_source_metadata"
+            )
+            total = cur.fetchone()["total"]
+            cur.execute(
+                """
+                SELECT source_id, document_type, document_id, name, year, link,
+                    start_page, end_page, skip_pages, start_section_no,
+                    end_section_no,
+                    strftime(
+                        '%d-%m-%Y %H:%M:%S',
+                        created_at,
+                        'unixepoch',
+                        'localtime'
+                    ) AS created_at,
+                    CASE WHEN is_chunk_created = 1 THEN 'Yes' ELSE 'No' END
+                        AS is_chunk_created,
+                    CASE WHEN is_embedding_created = 1 THEN 'Yes' ELSE 'No' END
+                        AS is_embedding_created,
+                    onboard_status
+                FROM knowledge_source_metadata
+                ORDER BY knowledge_source_metadata.created_at DESC, source_id
+                LIMIT ? OFFSET ?
+                """,
+                (limit, offset),
+            )
+            rows = [dict(row) for row in cur.fetchall()]
+        return {"total": total, "rows": rows} if rows is not None else {"total" : 0, "rows" : []}
 
     def get_knowledge_sources_for_ingestion(self):
-        """Returns configured sources in the shape expected by the ingestion pipeline."""
-        self.cursor.execute(
-            """
-            SELECT source_id, document_type, document_id AS doc_id, name, year,
-                   link, start_page, end_page, skip_pages, start_section_no,
-                   end_section_no
-            FROM knowledge_source_metadata
-            ORDER BY source_id
-            """
-        )
-        sources = [dict(row) for row in self.cursor.fetchall()]
-        for source in sources:
-            skip_pages = source["skip_pages"]
-            if isinstance(skip_pages, str):
-                source["skip_pages"] = json.loads(skip_pages)
-        return sources
+        """Returns configured sources in the shape expected by the ingestion pipeline.""" 
+        with self._cursor() as cur:
+            cur.execute(
+                """
+                SELECT source_id, document_type, document_id, name, year,
+                    link, start_page, end_page, skip_pages, start_section_no,
+                    end_section_no
+                FROM knowledge_source_metadata
+                ORDER BY source_id
+                """
+            )
+            sources = [dict(row) for row in cur.fetchall()]
+            for source in sources:
+                skip_pages = source["skip_pages"]
+                if isinstance(skip_pages, str):
+                    source["skip_pages"] = json.loads(skip_pages)
+            
+        return sources if sources is not None else []
 
     def reset_knowledge_source_ingestion(self):
-        """Reset ingestion progress for all knowledge sources before a full rebuild."""
-        self.cursor.execute(
-            """
-            UPDATE knowledge_source_metadata
-            SET created_at = NULL,
-                is_chunk_created = 0,
-                is_embedding_created = 0,
-                onboard_status = 'Inactive'
-            """
-        )
-        self.sql_conn.commit()
+        """Reset ingestion progress for all knowledge sources before a full rebuild.""" 
+        with self._cursor() as cur:
+            cur.execute(
+                """
+                UPDATE knowledge_source_metadata
+                SET created_at = NULL,
+                    is_chunk_created = 0,
+                    is_embedding_created = 0,
+                    onboard_status = 'Inactive'
+                """
+            )
+            self.sql_conn.commit()
 
     def update_knowledge_source_ingestion(
         self,
@@ -459,107 +493,111 @@ class DataManager:
             return
 
         values.append(source_id)
-        self.cursor.execute(
-            f"""
-            UPDATE knowledge_source_metadata
-            SET {", ".join(updates)}
-            WHERE source_id = ?
-            """,
-            values,
-        )
-        if self.cursor.rowcount == 0:
-            raise LookupError(f"Knowledge source not found: {source_id}")
-        self.sql_conn.commit()
+        with self._cursor() as cur:
+            cur.execute(
+                f"""
+                UPDATE knowledge_source_metadata
+                SET {", ".join(updates)}
+                WHERE source_id = ?
+                """,
+                values,
+            )
+            if cur.rowcount == 0:
+                raise LookupError(f"Knowledge source not found: {source_id}")
+            self.sql_conn.commit()
 
     def create_admin_user(self, name: str, username: str, password: str):
         """Creates an admin user and returns its public record."""
         password_hash = self.hash_password(password)
-        try:
-            self.cursor.execute(
-                """
-                INSERT INTO admin_users
-                    (username, password_hash, name, token, token_expire_at, created_at)
-                VALUES (?, ?, ?, NULL, NULL, ?)
-                """,
-                (username, password_hash, name, time.time()),
-            )
-            self.sql_conn.commit()
-        except sqlite3.IntegrityError:
-            self.sql_conn.rollback()
-            return None
+        with self._cursor() as cur:
+            try:
+                cur.execute(
+                    """
+                    INSERT INTO admin_users
+                        (username, password_hash, name, token, token_expire_at, created_at)
+                    VALUES (?, ?, ?, NULL, NULL, ?)
+                    """,
+                    (username, password_hash, name, time.time()),
+                )
+                self.sql_conn.commit()
+            except sqlite3.IntegrityError:
+                self.sql_conn.rollback()
+                return None
 
-        admin_id = self.cursor.lastrowid
-        self.cursor.execute(
-            """
-            SELECT id, username, name,
-                   strftime('%d-%m-%Y %H:%M:%S', created_at, 'unixepoch', 'localtime') AS created_at
-            FROM admin_users
-            WHERE id = ?
-            """,
-            (admin_id,),
-        )
-        row = self.cursor.fetchone()
+            admin_id = cur.lastrowid
+            cur.execute(
+                """
+                SELECT id, username, name,
+                    strftime('%d-%m-%Y %H:%M:%S', created_at, 'unixepoch', 'localtime') AS created_at
+                FROM admin_users
+                WHERE id = ?
+                """,
+                (admin_id,),
+            )
+            row = cur.fetchone()
         return dict(row) if row is not None else None
 
     def update_admin_user(self, admin_id: int, name: str, username: str, password: str = None):
-        """Updates an admin user, optionally replacing its password."""
-        self.cursor.execute(
-            "SELECT id, password_hash FROM admin_users WHERE id = ?",
-            (admin_id,),
-        )
-        existing = self.cursor.fetchone()
-        if existing is None:
-            return "not_found"
+        """Updates an admin user, optionally replacing its password.""" 
+        with self._cursor() as cur:
+            cur.execute(
+                "SELECT id, password_hash FROM admin_users WHERE id = ?",
+                (admin_id,),
+            )
+            existing = cur.fetchone()
+            if existing is None:
+                return "not_found"
 
-        existing_password_hash = existing["password_hash"]
-        if not existing_password_hash:
-            if not isinstance(password, str) or not password.strip():
-                return "password_required"
+            existing_password_hash = existing["password_hash"]
+            if not existing_password_hash:
+                if not isinstance(password, str) or not password.strip():
+                    return "password_required"
 
-        try:
-            if isinstance(password, str) and password.strip():
-                password_hash = self.hash_password(password)
-                self.cursor.execute(
-                    "UPDATE admin_users SET name = ?, username = ?, password_hash = ? WHERE id = ?",
-                    (name, username, password_hash, admin_id),
-                )
-            else:
-                self.cursor.execute(
-                    "UPDATE admin_users SET name = ?, username = ? WHERE id = ?",
-                    (name, username, admin_id),
-                )
-            self.sql_conn.commit()
-        except sqlite3.IntegrityError:
-            self.sql_conn.rollback()
-            return "username_exists"
+            try:
+                if isinstance(password, str) and password.strip():
+                    password_hash = self.hash_password(password)
+                    cur.execute(
+                        "UPDATE admin_users SET name = ?, username = ?, password_hash = ? WHERE id = ?",
+                        (name, username, password_hash, admin_id),
+                    )
+                else:
+                    cur.execute(
+                        "UPDATE admin_users SET name = ?, username = ? WHERE id = ?",
+                        (name, username, admin_id),
+                    )
+                self.sql_conn.commit()
+            except sqlite3.IntegrityError:
+                self.sql_conn.rollback()
+                return "username_exists"
 
-        self.cursor.execute(
-            """
-            SELECT id, username, name,
-                   strftime('%d-%m-%Y %H:%M:%S', created_at, 'unixepoch', 'localtime') AS created_at
-            FROM admin_users
-            WHERE id = ?
-            """,
-            (admin_id,),
-        )
-        row = self.cursor.fetchone()
+            cur.execute(
+                """
+                SELECT id, username, name,
+                    strftime('%d-%m-%Y %H:%M:%S', created_at, 'unixepoch', 'localtime') AS created_at
+                FROM admin_users
+                WHERE id = ?
+                """,
+                (admin_id,),
+            )
+            row = cur.fetchone()
         return dict(row) if row is not None else None
 
     def get_admin_users(self, page_number: int, limit: int):
         """Returns paginated admin records without authentication secrets."""
-        offset = (page_number - 1) * limit
-        self.cursor.execute("SELECT COUNT(*) AS total_users FROM admin_users")
-        total = dict(self.cursor.fetchone()).get("total_users", 0)
-        self.cursor.execute(
-            """
-            SELECT id, username, name,
-                   strftime('%d-%m-%Y %H:%M:%S', created_at, 'unixepoch', 'localtime') AS created_at
-            FROM admin_users
-            ORDER BY created_at DESC
-            LIMIT ? OFFSET ?
-            """,
-            (limit, offset),
-        )
-        rows = [dict(row) for row in self.cursor.fetchall()]
-        return {"total": total, "rows": rows}
+        offset = (page_number - 1) * limit 
+        with self._cursor() as cur:
+            cur.execute("SELECT COUNT(*) AS total_users FROM admin_users")
+            total = dict(cur.fetchone()).get("total_users", 0)
+            cur.execute(
+                """
+                SELECT id, username, name,
+                    strftime('%d-%m-%Y %H:%M:%S', created_at, 'unixepoch', 'localtime') AS created_at
+                FROM admin_users
+                ORDER BY created_at DESC
+                LIMIT ? OFFSET ?
+                """,
+                (limit, offset),
+            )
+            rows = [dict(row) for row in cur.fetchall()]
+        return {"total": total, "rows": rows} if rows is not None else {"total": 0, "rows": 0}
         

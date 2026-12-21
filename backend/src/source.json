@@ -1,7 +1,7 @@
 [
   {
     "document_type": "Act",
-    "doc_id" : "india_contract_act_1872",
+    "document_id" : "india_contract_act_1872",
     "name": "The Indian Contract Act, 1872",
     "year" : 1872,
     "link": "https://indiacode.gov.in/server/api/core/bitstreams/e7571d39-11a7-4a2c-86e3-c515ae43e617/content",
@@ -10,5 +10,17 @@
     "skip_pages" : null,
     "start_section_no" : 1,
     "end_section_no" : 266
+  },
+  {
+    "document_type": "Act",
+    "document_id" : "arbitration_and_conciliation_act_1996",
+    "name": "The Arbitration and Conciliation Act, 1996",
+    "year" : 1996,
+    "link": "https://indiacode.gov.in/server/api/core/bitstreams/c368a901-3738-47f6-acb8-9885147945ec/content",
+    "start_page" : 7,
+    "end_page" : null,
+    "skip_pages" : null,
+    "start_section_no" : 1,
+    "end_section_no" : 87
   }
 ]

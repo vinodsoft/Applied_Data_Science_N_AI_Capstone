@@ -302,6 +302,10 @@ input:-webkit-autofill:active {
   background-color: transparent !important;
   transition: background-color 99999s ease-in-out 0s !important;
 }
+.doc_link-icon-btn {
+  text-align: center;
+  text-align: -webkit-center;
+}
 @theme inline {
   --font-heading: var(--font-sans);
   --font-sans: 'Geist Variable', sans-serif;

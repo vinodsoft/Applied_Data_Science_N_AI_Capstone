@@ -530,6 +530,7 @@ export const FileService = {
   },
 
   ingestKnowledgebase: async (
+    documentIds: string[],
     onMessage: (event: KnowledgebaseIngestionEvent) => void,
   ): Promise<void> => {
     const apiBaseUrl = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000/api/v1/').replace(/\/$/, '');
@@ -541,7 +542,7 @@ export const FileService = {
         Accept: 'text/event-stream',
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
       },
-      body: JSON.stringify({}),
+      body: JSON.stringify({ document_ids: documentIds }),
     });
 
     if (!response.ok) {
