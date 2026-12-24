@@ -522,6 +522,14 @@ export const FileService = {
     return apiClient.get<AdminDashboardResponse>('/admin/dashboard');
   },
 
+  updateLlmProviderApiKey: (name: string, apiKey: string): Promise<AxiosResponse<{ success: boolean; message: string; data?: unknown }>> => {
+    return apiClient.post('/admin/llm-provider/api-key', { name, api_key: apiKey });
+  },
+
+  activateLlmProvider: (name: string): Promise<AxiosResponse<{ success: boolean; message: string; data?: unknown }>> => {
+    return apiClient.post('/admin/llm-provider/activate', { name });
+  },
+
   fetchKnowledgebaseMetadata: (pageNumber = 1, limit = 100): Promise<AxiosResponse<KnowledgeSourceMetadataResponse>> => {
     return apiClient.post<KnowledgeSourceMetadataResponse>('/admin/knowledgebase', {
       page_number: pageNumber,

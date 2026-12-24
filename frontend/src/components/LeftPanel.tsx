@@ -234,6 +234,11 @@ export function LeftPanel({ onSelectionChange }: LeftPanelProps) {
        }
    }, [loadDocuments]);
 
+   useEffect(() => {
+       window.addEventListener("documents:updated", loadDocuments);
+       return () => window.removeEventListener("documents:updated", loadDocuments);
+   }, [loadDocuments]);
+
    return (
         // 1. Wrap the entire view page in the Tabs provider component
         <Tabs value={activeView} onValueChange={setActiveView} className="flex h-full min-h-0 flex-col p-0">

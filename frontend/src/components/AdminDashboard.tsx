@@ -8,6 +8,8 @@ import {
   Database,
   Eye,
   EyeOff,
+  KeyRound,
+  Power,
 } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import {
@@ -15,6 +17,20 @@ import {
   type AdminDashboardData,
 } from '@/services/FileService';
 import type { AdminMenu } from '@/components/Sidebar';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Toast } from '@/components/ui/toast';
+import {
+  Dialog,
+  DialogBackdrop,
+  DialogClose,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogPopup,
+  DialogPortal,
+  DialogTitle,
+} from '@/components/ui/dialog';
 
 interface AdminDashboardProps {
   adminName: string;
@@ -26,11 +42,32 @@ export function AdminDashboard({ adminName, onNavigate }: AdminDashboardProps) {
   const [error, setError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [visibleApiKeys, setVisibleApiKeys] = useState<Record<string, boolean>>({});
+  const [apiKeyProvider, setApiKeyProvider] = useState<string | null>(null);
+  const [apiKey, setApiKey] = useState('');
+  const [pendingProvider, setPendingProvider] = useState<string | null>(null);
+  const [status, setStatus] = useState<{ title: string; description: string; variant: 'default' | 'destructive' } | null>(null);
+
+  const loadDashboard = async (showLoading = true) => {
+    if (showLoading) setIsLoading(true);
+    setError(null);
+
+    try {
+      const response = await FileService.fetchAdminDashboard();
+      if (!response.data.success) {
+        throw new Error(response.data.message || 'Unable to load dashboard data.');
+      }
+      setDashboard(response.data.data);
+    } catch (loadError) {
+      setError(loadError instanceof Error ? loadError.message : 'Unable to load dashboard data.');
+    } finally {
+      if (showLoading) setIsLoading(false);
+    }
+  };
 
   useEffect(() => {
     let isMounted = true;
 
-    const loadDashboard = async () => {
+    const loadInitialDashboard = async () => {
       setIsLoading(true);
       setError(null);
 
@@ -49,11 +86,43 @@ export function AdminDashboard({ adminName, onNavigate }: AdminDashboardProps) {
       }
     };
 
-    void loadDashboard();
+    void loadInitialDashboard();
     return () => {
       isMounted = false;
     };
   }, []);
+
+  const runLlmAction = async (
+    providerName: string,
+    action: () => Promise<Awaited<ReturnType<typeof FileService.activateLlmProvider>>>,
+    successTitle: string,
+  ) => {
+    setPendingProvider(providerName);
+    setStatus(null);
+
+    try {
+      const response = await action();
+      if (!response.data.success) {
+        throw new Error(response.data.message || 'Unable to update the LLM provider.');
+      }
+      await loadDashboard(false);
+      setStatus({
+        title: successTitle,
+        description: response.data.message || 'Dashboard updated successfully.',
+        variant: 'default',
+      });
+      return true;
+    } catch (actionError) {
+      setStatus({
+        title: 'LLM provider update failed',
+        description: actionError instanceof Error ? actionError.message : 'Unable to update the LLM provider.',
+        variant: 'destructive',
+      });
+      return false;
+    } finally {
+      setPendingProvider(null);
+    }
+  };
 
   if (isLoading) {
     return (
@@ -201,11 +270,12 @@ export function AdminDashboard({ adminName, onNavigate }: AdminDashboardProps) {
           <table className="w-full min-w-[1000px] table-fixed text-left text-sm">
             <thead className="border-b border-slate-200 text-xs uppercase text-slate-500">
               <tr>
-                <th className="px-3 py-2 font-medium">Provider</th>
-                <th className="px-3 py-2 font-medium">Base URL</th>
+                <th className="w-32 px-3 py-2 font-medium">Provider</th>
+                <th className="w-[220px] px-3 py-2 font-medium">Base URL</th>
                 <th className="w-[240px] px-3 py-2 font-medium">API Key</th>
-                <th className="px-3 py-2 font-medium">Default Model</th>
-                <th className="w-20 px-3 py-2 font-medium">Active</th>
+                <th className="w-[180px] px-3 py-2 font-medium">Default Model</th>
+                <th className="w-32 px-3 py-2 font-medium text-center">Active</th>
+                <th className="w-48 px-3 py-2 font-medium text-center">Actions</th>
               </tr>
             </thead>
             <tbody>
@@ -250,12 +320,105 @@ export function AdminDashboard({ adminName, onNavigate }: AdminDashboardProps) {
                   <td className="px-3 py-3 text-slate-600 text-center">
                     {llm.provider.toLowerCase() === dashboard.active_llm_provider.toLowerCase() ? 'Yes' : 'No'}
                   </td>
+                  <td className="px-3 py-3">
+                    <div className="flex items-center justify-end gap-2">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="xs"
+                        disabled={pendingProvider === llm.provider}
+                        onClick={() => {
+                          setApiKeyProvider(llm.provider);
+                          setApiKey(llm.api_key || '');
+                        }}
+                      >
+                        <KeyRound /> API Key
+                      </Button>
+                      <Button
+                        type="button"
+                        size="xs"
+                        disabled={pendingProvider === llm.provider || llm.provider.toLowerCase() === dashboard.active_llm_provider.toLowerCase()}
+                        onClick={() => void runLlmAction(
+                          llm.provider,
+                          () => FileService.activateLlmProvider(llm.provider),
+                          'LLM provider activated',
+                        )}
+                      >
+                        <Power /> Activate
+                      </Button>
+                    </div>
+                  </td>
                 </tr>
               ))}
             </tbody>
           </table>
         </CardContent>
       </Card>
+
+      <Dialog open={apiKeyProvider !== null} onOpenChange={(open) => {
+        if (!open) {
+          setApiKeyProvider(null);
+          setApiKey('');
+        }
+      }}>
+        <DialogPortal>
+          <DialogBackdrop />
+          <DialogPopup>
+            <DialogHeader className="px-6 pt-6">
+              <DialogTitle>Update API Key</DialogTitle>
+              <DialogDescription>
+                Set the API key for {apiKeyProvider || 'this provider'}.
+              </DialogDescription>
+            </DialogHeader>
+            <div className="px-6">
+              <label className="mb-1.5 block text-sm font-medium text-slate-700" htmlFor="llm-api-key">
+                API Key
+              </label>
+              <Input
+                id="llm-api-key"
+                type="password"
+                value={apiKey}
+                onChange={(event) => setApiKey(event.target.value)}
+                placeholder="Enter API key"
+                autoComplete="off"
+              />
+            </div>
+            <DialogFooter className="px-6 pb-6">
+              <DialogClose>Cancel</DialogClose>
+              <Button
+                type="button"
+                disabled={!apiKeyProvider || !apiKey.trim() || pendingProvider === apiKeyProvider}
+                onClick={() => {
+                  if (!apiKeyProvider) return;
+                  const providerName = apiKeyProvider;
+                  void runLlmAction(
+                    providerName,
+                    () => FileService.updateLlmProviderApiKey(providerName, apiKey.trim()),
+                    'API key updated',
+                  ).then((updated) => {
+                    if (updated) {
+                      setApiKeyProvider(null);
+                      setApiKey('');
+                    }
+                  });
+                }}
+              >
+                Update API Key
+              </Button>
+            </DialogFooter>
+          </DialogPopup>
+        </DialogPortal>
+      </Dialog>
+
+      {status && (
+        <Toast
+          title={status.title}
+          description={status.description}
+          variant={status.variant}
+          position="top-center"
+          onClose={() => setStatus(null)}
+        />
+      )}
     </section>
   );
 }

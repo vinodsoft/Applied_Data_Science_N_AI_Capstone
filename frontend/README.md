@@ -74,7 +74,7 @@ The `@/` import alias is configured to point to `src/`.
 1. Clone or copy the project.
 
 ```bash
-cd /var/www/html/legal-ai-assistant-fronend
+cd /var/www/html/Applied_Data_Science_N_AI_Capstone/frontend
 ```
 
 2. Install dependencies.
@@ -98,7 +98,7 @@ Vite variables must use the `VITE_` prefix.
 ```dotenv
 VITE_API_BASE_URL=http://localhost:8000/api/v1/
 VITE_BACKEND_TARGET=http://localhost:8000
-VITE_MAX_FILE_SIZE_MB=1
+VITE_MAX_FILE_SIZE_MB=5
 VITE_ALLOWED_TYPES=application/pdf,image/jpeg,image/png
 ```
 
@@ -177,6 +177,8 @@ The frontend uses browser local storage for session and preference state:
 | `admin_name` | Display name for the admin dashboard. |
 | `selected_ai_model` | Selected AI model sent to the backend. |
 
+Active dashboard navigation is also saved in browser `sessionStorage` under `admin_active_menu` and is cleared on logout.
+
 Clearing these values logs the administrator out or resets model selection.
 
 ### Vite aliases and proxy
@@ -204,7 +206,11 @@ API methods are centralized in [src/services/FileService.ts](src/services/FileSe
 | POST | `/admin/login` | Log in an administrator. |
 | POST | `/admin/logout` | End an administrator session. |
 | GET | `/admin/dashboard` | Fetch dashboard counts and active LLM configuration. |
-| POST | `/admin/knowledgebase` | Fetch paginated knowledgebase records. |
+| POST | `/admin/llm-provider/api-key` | Update a provider API key using `{ name, api_key }`; refresh the dashboard after success. |
+| POST | `/admin/llm-provider/activate` | Activate an LLM provider using `{ name }`; refresh the dashboard after success. |
+| POST | `/admin/knowledgebase` | Fetch paginated knowledgebase source metadata. |
+| POST | `/admin/knowledgebase/ingest` | Stream knowledgebase ingestion progress for selected document IDs. |
+| POST | `/admin/knowledgebase/chunks` | Fetch paginated chunks for a knowledgebase document. |
 | POST | `/admin/usersessions` | Fetch paginated visitor sessions. |
 | POST | `/admin/users` | Fetch paginated administrator users. |
 | POST | `/admin/users/add` | Add an administrator user. |
@@ -222,8 +228,7 @@ API methods are centralized in [src/services/FileService.ts](src/services/FileSe
 | GET | `/doclist` | Retrieve documents available to the current session. |
 | GET | `/mydocs/{fileName}` | Download a document as a browser blob. |
 | GET | `/doc-content/{documentId}?page={page}` | Retrieve extracted content for a document page. |
-| POST | `/analyze` | Start or issue a document analysis request. |
-| POST | `/analyze` | Stream analysis progress and citations using server-sent text-stream content. |
+| POST | `/analyze` | Run or stream document analysis; Axios and streaming variants are implemented in `FileService`. |
 | POST | `/apply_remidiation` | Apply selected remediation patches. |
 | POST | `/apply_download` | Generate the remediated downloadable document. |
 | POST | `/stop` | Stop document analysis or remediation processing. |
@@ -244,10 +249,10 @@ The components in `src/components/` are project-created components. They compose
 
 ### Contract workspace
 
-- **LeftPanel** - Lists uploaded documents, renders the PDF or extracted page content, and handles document/page navigation.
+- **LeftPanel** - Lists uploaded documents, renders the PDF or extracted page content, and handles raw/PDF view and document/page navigation.
 - **UploadDocumentForm** - Validates and uploads PDF or image documents using the configured size and MIME settings.
 - **CurrentDocumentView** - Provides document-current-view presentation used by the workspace.
-- **RightHeader** - Starts/stops streaming analysis, displays counters, captures citation events, and opens the compliance report.
+- **RightHeader** - Starts/stops streaming analysis, displays severity counters, captures citation events, and opens the compliance report.
 - **RightPanel** - Displays filtered compliance anomalies, clauses, risks, evidence, and patch-selection controls.
 - **SelectedPatch** - Represents or renders remediation information for a selected patch.
 - **LegalReasoningPopover** - Shows streaming analysis/progress reasoning messages.
@@ -262,8 +267,8 @@ The components in `src/components/` are project-created components. They compose
 - **Dashboard** - Switches among administrator dashboard sections and provides the admin layout.
 - **Sidebar** - Provides the dashboard navigation menu and administrator identity context.
 - **AdminHeader** - Displays the active admin section and admin header controls.
-- **AdminDashboard** - Displays knowledgebase, sessions, uploads, users, LLM provider, and model summary cards.
-- **AdminKnowledgebase** - Lists knowledgebase records through the paginated admin table.
+- **AdminDashboard** - Displays knowledgebase, sessions, uploads, users, LLM provider, and model summary cards. The LLM details table allows API-key updates and provider activation, then refreshes dashboard data after successful operations.
+- **AdminKnowledgebase** - Lists knowledgebase records, inspects document chunks, and ingests selected documents through the paginated admin table.
 - **AdminVisitors** - Lists visitor/session activity through the paginated admin table.
 - **AdminContracts** - Lists uploaded contracts and can open contract vector details.
 - **AdminUsers** - Lists administrator users and opens add/edit controls.
@@ -289,6 +294,7 @@ The components in `src/components/` are project-created components. They compose
 7. The user selects remediation patches.
 8. `FooterAction` sends selected patches to the backend and can download the generated document.
 9. Administrators can log in to the dashboard to inspect records and system statistics.
+10. From the LLM details table, administrators can update a provider API key or activate a provider; successful actions reload the dashboard data.
 
 ## Notes
 

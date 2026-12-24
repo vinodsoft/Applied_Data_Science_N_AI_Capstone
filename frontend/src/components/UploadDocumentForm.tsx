@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -35,19 +35,32 @@ export function UploadDocumentForm() {
     title: string;
     description?: string;
     variant: 'default' | 'destructive';
-    floating?: boolean;
-    position?: 'top-left' | 'top-center' | 'top-right' | 'bottom-left' | 'bottom-center' | 'bottom-right';
   } | null>(null);
+  const [uploadResponse, setUploadResponse] = useState<{
+    title: string;
+    description?: string;
+    variant: 'default' | 'destructive';
+  } | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const uploadApi = useApi((file: File) => FileService.uploadFile(file));
+
+  const resetForm = () => {
+    setSelectedFile(null);
+    if (fileInputRef.current) {
+      fileInputRef.current.value = '';
+    }
+  };
 
   const handleDialogChange = (open: boolean) => {
     setIsOpen(open);
     if (!open) {
-      setSelectedFile(null);
+      if (!uploadApi.isLoading) {
+        resetForm();
+      }
       setStatusAlert(null);
     }
   };
-
-  const uploadApi = useApi((file: File) => FileService.uploadFile(file));
 
   const handleFileChange = (event: React.ChangeEvent<HTMLInputElement>) => {
     setStatusAlert(null);
@@ -64,7 +77,7 @@ export function UploadDocumentForm() {
           description: 'The selected format is not allowed.',
           variant: 'destructive',
         });
-        setSelectedFile(null);
+        resetForm();
         return;
       }
       // 2. Validate File Size Capacity using parsed Env number
@@ -76,7 +89,7 @@ export function UploadDocumentForm() {
           description: message,
           variant: 'destructive',
         });
-        setSelectedFile(null);
+        resetForm();
         return;
       }
       setSelectedFile(file);
@@ -86,31 +99,29 @@ export function UploadDocumentForm() {
   const handleUpload = async () => {
     if (!selectedFile) return;
 
+    setUploadResponse(null);
     try {
       const result = await uploadApi.request(selectedFile);
       console.log('Upload result:', result);
       if(!result?.success) {
         throw new Error(result?.error || 'Upload failed');
       }
-      setStatusAlert({
+      setUploadResponse({
         title: 'Upload completed successfully!',
         description: result?.file_path ? 'Your document is now available for analysis.' : 'Your document has been uploaded successfully.',
         variant: 'default',
-        floating: true,
-        position: 'top-right',
       });
       window.dispatchEvent(new CustomEvent('documents:updated'));
       console.log('File destination:', result?.file_path  ?? 'No file path returned');
-      setSelectedFile(null);
     } catch (err) {
       const errorMessage = err instanceof Error ? err.message : 'Something went wrong while uploading document';
-      setStatusAlert({
+      setUploadResponse({
         title: 'Upload failed',
         description: errorMessage,
         variant: 'destructive',
-        floating: true,
-        position: 'top-right',
       });
+    } finally {
+      resetForm();
     }
   };
 
@@ -119,11 +130,12 @@ export function UploadDocumentForm() {
   const handleInteraction = (event: React.MouseEvent<HTMLButtonElement> | React.KeyboardEvent<HTMLButtonElement>) => {
     if (event.type === 'click' || ('key' in event && event.key === 'Enter')) {
       event.preventDefault();
-      setSelectedFile(null);
+      resetForm();
     }
   };
 
   return (
+    <>
     <Dialog open={isOpen} onOpenChange={handleDialogChange}>
       <DialogTrigger render={<Button><PlusIcon/><span>Upload Document</span></Button>} />
       <DialogPortal>
@@ -162,6 +174,7 @@ export function UploadDocumentForm() {
             >
               <input
                 id="doc-upload"
+                ref={fileInputRef}
                 type="file"
                 accept=".pdf,.doc,.docx,.txt"
                 className="sr-only"
@@ -186,16 +199,15 @@ export function UploadDocumentForm() {
             
             
 
-            {statusAlert && (
-              <Toast
-                title={statusAlert.title}
-                description={statusAlert.description}
-                variant={statusAlert.variant}
-                position={statusAlert.position ?? 'top-right'}
-                swipeDirection="up"
-                onClose={() => setStatusAlert(null)}
-              />
-            )}
+              {statusAlert && (
+                <Toast
+                  title={statusAlert.title}
+                  description={statusAlert.description}
+                  variant={statusAlert.variant}
+                  swipeDirection="up"
+                  onClose={() => setStatusAlert(null)}
+                />
+              )}
             {selectedFile && (
               <div className="rounded-2xl border border-emerald-200 bg-emerald-50/60 p-3">
                 <div className="flex items-center gap-3">
@@ -243,5 +255,17 @@ export function UploadDocumentForm() {
         </DialogPopup>
       </DialogPortal>
     </Dialog>
+    {uploadResponse && (
+      <Toast
+        key={`${uploadResponse.title}-${uploadResponse.description}`}
+        title={uploadResponse.title}
+        description={uploadResponse.description}
+        variant={uploadResponse.variant}
+        position="top-right"
+        swipeDirection="up"
+        onClose={() => setUploadResponse(null)}
+      />
+    )}
+    </>
   );
 }
