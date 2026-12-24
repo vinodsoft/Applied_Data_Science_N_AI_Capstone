@@ -49,7 +49,8 @@ class LegalAnalyzer:
         doc_link_map = {
             doc["document_id"]: doc["link"] for doc in SOURCE_CONFIG
         }
-
+        self.llm.refresh_active_llm_provider()
+        self.llm.model = ai_model or self.llm.model 
         logger.info(f"Starting analysis for {doc_name}")        
         emit({"type": "running", "message": f"Collecting Clauses/Rules from your document"})
         analysis_report = []
@@ -108,7 +109,7 @@ class LegalAnalyzer:
                 "legal_context": legal_context,
             }
 
-        batch_size = 1 #if len(sorted_points) > 20 else 2
+        batch_size = 4 if str(self.llm.provider).lower() == 'groq' else 1
         valid_points = []
         max_workers = min(4, max(1, len(sorted_points)))
         with ThreadPoolExecutor(max_workers=max_workers) as executor:
@@ -150,6 +151,7 @@ class LegalAnalyzer:
 
             batch_prompt = self.get_batch_analysis_prompt(batch)
             logger.info("Batch prompt length: %d; batch_size=%d", len(batch_prompt), len(batch)) 
+            
             response = self.llm.generate_json_response(system_prompt, batch_prompt, 0.1, self.llm.max_tokens, [], timeout=30.0)
 
             if is_cancelled():
@@ -165,13 +167,14 @@ class LegalAnalyzer:
                 continue
             
             for item in responses:
-                if item:
-                    analysis_report.append(item)
+                if item: 
+                    if item.get('reference_document_name') is not None and item.get('reference_document_name') != "":
+                        analysis_report.append(item)
+                        if isinstance(item, dict): 
+                            doc_id = item.get("document_id")
+                            emit({"type": "citation", "message": item})
                     logger.info(f" isinstance :: {isinstance(item, dict)}")
                     logger.info(f"compliance_status: {item.get('compliance_status')}")
-                    if isinstance(item, dict): 
-                        doc_id = item.get("document_id")
-                        emit({"type": "citation", "message": item})
                     logger.info(f"Current analysis report length: {len(analysis_report)}")
         
         logger.info(f"Completed analysis for collection {user_collection_name}") 
@@ -198,20 +201,22 @@ class LegalAnalyzer:
             legal_context = item["legal_context"]
             compact_legal_context = []
             for entry in legal_context[:2]:
-                if isinstance(entry, dict):
+                if isinstance(entry, dict): 
                     compact_legal_context.append({
                         "chunk_id": entry.get("chunk_id", ""),
                         "text": str(entry.get("text", ""))[:400],
+                        "document_id": entry.get("document_id", ""),
+                        "document_name": entry.get("document_name", ""),
                         "act_name": entry.get("act_name", ""),
                         "section_number": entry.get("section_number", ""),
                         "section_title": entry.get("section_title", ""),
                         "source_link": entry.get("source_link", ""),
-                        "page_start" : payload.get("page_start", ""),
-                        "page_end" : payload.get("page_end", ""),
+                        "page_start" : entry.get("page_start", ""),
+                        "page_end" : entry.get("page_end", ""),
                     })
             clauses.append({
                 "chunk_id": payload.get("chunk_id", ""),
-                "document_name": payload.get("document_name", ""),                
+                "document_name": payload.get("document_name", ""),
                 "text": str(payload.get("text", ""))[:800],
                 "metadata": payload.get("metadata", {}), 
                 "legal_context": compact_legal_context,
@@ -233,10 +238,10 @@ class LegalAnalyzer:
                   "severity": "none | low | medium | high",
                   "original_clause": "",
                   "issues": "",
-                  "reference_document_name":"exact document_name field in the legal_context provided",
+                  "reference_document_name":"exact document_name field in the legal_context provided (do NOT invent document_name)",
                   "source_link":"exact source_link field in the legal_context provided (do NOT invent URL or source)",
                   "recommended_fix":"",
-                  "document_id" : "exact document_id field of the matched reference_document_name (do NOT use section or article names)", 
+                  "document_id" : "exact document_id field of the matched reference_document_name in the legal_context provided (do NOT use section or article names)", 
                   "confidence" : 0.0
                 }
               ]
@@ -251,13 +256,13 @@ class LegalAnalyzer:
             6. If no issue is found, set severity to "none" and confidence to 1.0.
             7. Keep each result compact and JSON-serializable.
             
-            Clauses:
+            legal_context:
             """
             + clauses_json
         )
 
     def generate_summary_prompt(self, all_results: list) -> tuple[str, dict]:
-        issues = [r for r in all_results if r.get("compliance_status") == "issue_found"]
+        issues = [r for r in all_results if r.get("compliance_status") == "issue_found" or r.get("compliance_status") == "no_issue_found"]
 
         stats = {
             "total_clauses": len(all_results),
@@ -344,7 +349,8 @@ class LegalAnalyzer:
             "confidence",
         )
 
-        valid_patches = []
+        valid_patches = [] 
+        self.llm.refresh_active_llm_provider()
         self.llm.model = ai_model or self.llm.model  # Override model if provided
         for patch in patches: 
             if not isinstance(patch, dict):

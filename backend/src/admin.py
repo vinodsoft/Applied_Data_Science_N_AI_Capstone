@@ -36,6 +36,14 @@ class AdminManager:
         """Update an admin user and its optional password."""
         return self.db_manager.update_admin_user(admin_id, name, username, password)
 
+    def update_llm_provider_api_key(self, provider_id: int = None, name: str = None, api_key: str = None):
+        """Update an LLM provider API key."""
+        return self.db_manager.update_llm_provider_api_key(provider_id, name, api_key)
+
+    def activate_llm_provider(self, provider_id: int = None, name: str = None):
+        """Activate one LLM provider and deactivate all others."""
+        return self.db_manager.activate_llm_provider(provider_id, name)
+
     def authenticate_request(self, request) -> Optional[str]:
         """Extract and validate an admin token from a FastAPI request."""
         token = request.headers.get("token")
@@ -58,26 +66,25 @@ class AdminManager:
         upload_count  = self.db_manager.get_user_upload_count()
         users_count   = self.db_manager.get_admin_user_count()
         
+        providers = self.db_manager.get_llm_providers()
+        active_provider = self.db_manager.get_active_llm_provider()
+
         return {
             "knowledgebase_count":knowledgebase,
             "session_count" : session_count,
-            "upload_count" : upload_count, 
+            "upload_count" : upload_count,
             "users_count" : users_count,
             "llm" : [
                 {
-                    "provider" : "Ollama",
-                    "base_url" : settings.OLLAMA_BASE_URL,
-                    "api_key" : settings.OLLAMA_API_KEY,
-                    "default_model" : settings.OLLAMA_DEFAULT_MODEL
-                },
-                {
-                    "provider" : "Groq",
-                    "base_url" : settings.GROQ_BASE_URL,
-                    "api_key" : settings.GROQ_API_KEY,
-                    "default_model" : settings.GROQ_DEFAULT_MODEL
+                    "provider": provider["name"].title(),
+                    "base_url": provider["base_url"],
+                    "api_key": provider["api_key"],
+                    "default_model": provider["default_model"],
+                    "status": provider["status"],
                 }
+                for provider in providers
             ],
-            "active_llm_provider" : settings.LLM_PROVIDER,
-            "active_embedding_model" : settings.EMBEDDING_MODEL
+            "active_llm_provider": active_provider["name"],
+            "active_embedding_model": settings.EMBEDDING_MODEL
         }
         

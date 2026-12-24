@@ -1,3 +1,16 @@
+---
+title: Legal AI Backend
+emoji: ⚖️
+colorFrom: blue
+colorTo: indigo
+sdk: gradio
+sdk_version: 5.20.0
+python_version: "3.12"
+app_file: app.py 
+short_description: FastAPI backend for Legal AI Assistant
+pinned: false
+---
+
 # Legal AI Assistant
 
 ## 1. Project Overview
@@ -43,6 +56,8 @@ Required:
 - One of the following providers:
   - Ollama running locally, or
   - Groq through an OpenAI-compatible API.
+  - The code default provider is `hybrid`. It behaves like Ollama for chat unless `LLM_PROVIDER` is exactly `groq` and a Groq API key/client is configured.
+- Embeddings are always requested through the Ollama-compatible embeddings client using `EMBEDDING_MODEL`.
 
 Optional:
 - NVIDIA GPU with a supported Ollama runtime for faster local LLM inference.
@@ -149,7 +164,7 @@ Make sure the Poetry executable is in PATH.
 From the project root:
 
 ```bash
-cd /var/www/html/legal-ai-assistant
+cd /var/www/html/Applied_Data_Science_N_AI_Capstone/backend
 poetry env use python3.12
 poetry install
 ```
@@ -204,7 +219,7 @@ ollama pull qwen3:4b
 4. Pull the configured embedding model:
 
 ```bash
-ollama pull bge-m3:latest
+ollama pull BAAI/bge-m3
 ```
 
 5. Confirm both models are available:
@@ -216,7 +231,8 @@ ollama list
 The embedding model is critical. It must return 1024-dimensional vectors because
 vector collections are currently created with vector_size=1024.
 - Default chat model: qwen3:4b
-- Default embedding model: bge-m3:latest
+- Code default embedding model: BAAI/bge-m3 (used with Ollama/OpenAI-compatible embeddings)
+- Example `.env` value currently used by this checkout: EMBEDDING_MODEL=BAAI/bge-m3
 - Ollama API: http://localhost:11434/v1
 - Ollama API key placeholder: ollama
 
@@ -297,7 +313,7 @@ ENV_MODE=development
 OLLAMA_BASE_URL=http://localhost:11434/v1
 OLLAMA_API_KEY=ollama
 OLLAMA_DEFAULT_MODEL=qwen3:4b
-EMBEDDING_MODEL=bge-m3:latest
+EMBEDDING_MODEL=BAAI/bge-m3
 ```
 
 ```dotenv
@@ -329,7 +345,7 @@ Configuration notes:
 Activate the environment:
 
 ```bash
-cd /var/www/html/legal-ai-assistant
+cd /var/www/html/Applied_Data_Science_N_AI_Capstone/backend
 source .venv/bin/activate
 ```
 
@@ -397,9 +413,47 @@ curl -X POST http://localhost:8000/api/v1/upload \
   -F 'file=@/absolute/path/to/contract.pdf'
 ```
 
-Use a valid session_id and document_id values returned by the API in subsequent
-analysis and download requests. Review `src/main.py` for complete request and response
-schemas and for all available endpoints.
+Use valid `session_id` and `document_id` values returned by the API in subsequent
+analysis and download requests.
+
+Update an LLM provider API key:
+
+```bash
+curl -X POST http://localhost:8000/api/v1/admin/llm-provider/api-key \
+  -H 'Content-Type: application/json' \
+  -H 'token: <admin-token>' \
+  -d '{"name":"groq","api_key":"<groq-api-key>"}'
+```
+
+The request body must contain `api_key`. Identify the provider with either `id`
+(a positive integer) or `name` (`ollama` or `groq`).
+
+Activate an LLM provider:
+
+```bash
+curl -X POST http://localhost:8000/api/v1/admin/llm-provider/activate \
+  -H 'Content-Type: application/json' \
+  -H 'token: <admin-token>' \
+  -d '{"name":"groq"}'
+```
+
+The request body must contain either `id` or `name`. Activating one provider
+automatically sets every other LLM provider to status `0`, so only one provider
+has status `1` at a time.
+
+Main route groups:
+- Administration: `/api/v1/admin/login`, `/admin/logout`, `/admin/dashboard`,
+  `/admin/knowledgebase`, `/admin/knowledgebase/chunks`, `/admin/knowledgebase/ingest`,
+  `/admin/usersessions`, `/admin/contracts`, `/admin/contracts/vectors`,
+  `/admin/users/add`, `/admin/users/update`, `/admin/users`,
+  `/admin/llm-provider/api-key`, and `/admin/llm-provider/activate`.
+- Documents: `/api/v1/doclist`, `/doc-content/{document_id}`, `/upload`, and
+  `/api/v1/mydocs` plus `/api/v1/files` static mounts.
+- Analysis and export: `/api/v1/analyze`, `/apply_remidiation`,
+  `/apply_download`, and `/stop`.
+- Model selection: `/api/v1/aimodels` and `/api/v1/set_model`.
+
+Review `src/main.py` for complete request and response schemas.
 
 
 ## 12. Ingesting Knowledge-Base Sources
@@ -442,7 +496,7 @@ Common issues:
 
 "Model not found"
 - Run ollama pull qwen3:4b.
-- Run ollama pull bge-m3:latest.
+- Run ollama pull BAAI/bge-m3.
 - Run ollama list.
 
 "Invalid or no vector results"
@@ -494,9 +548,13 @@ src/
 ```
 
 Tests:
-- tests/ currently contains only package initialization. Before production use,
-  add automated tests for uploads, ingestion, analysis, database initialization,
-  provider fallback, and vector dimension consistency.
+- `tests/test_chunker.py` covers chunk generation and document-ID handling.
+- `tests/test_pipeline.py` covers cached chunk repair and selected-source ingestion.
+- Run the focused unit tests with:
+
+```bash
+.venv/bin/python -m unittest tests.test_chunker tests.test_pipeline
+```
 
 
 ## 16. Quick Start Summary
@@ -506,7 +564,7 @@ sudo apt install -y python3-dev python3-venv build-essential tesseract-ocr
 ```
 
 ```bash
-cd /var/www/html/legal-ai-assistant
+cd /var/www/html/Applied_Data_Science_N_AI_Capstone/backend
 python3.12 -m venv .venv
 source .venv/bin/activate
 python -m pip install --upgrade pip
@@ -517,7 +575,7 @@ poetry install
 ```bash
 ollama serve
 ollama pull qwen3:4b
-ollama pull bge-m3:latest
+ollama pull BAAI/bge-m3
 ```
 
 Create `.env` in the project root using the configuration section above. Then edit it

@@ -36,6 +36,7 @@ UPLOAD_FOLDER = Path(__file__).resolve().parent.parent / "data" / "uploads"
 print(f"Data folder: {DATA_FOLDER}, Upload folder: {UPLOAD_FOLDER}")
 db_manager = DataManager(settings.SQL_DIR / "legal_ai_assistant.db")
 admin_manager = AdminManager(db_manager)
+
 # Initialize FastAPI App
 app = FastAPI(
     title="Legal AI Assistant API", 
@@ -77,6 +78,7 @@ def _run_knowledgebase_ingestion(
 
 app.mount(f"{settings.API_VERSION}/files", StaticFiles(directory=DATA_FOLDER), name="files")
 app.mount(f"{settings.API_VERSION}/mydocs", StaticFiles(directory=UPLOAD_FOLDER), name="mydocs")
+
 # Base health route
 @app.get("/")
 def read_root():
@@ -129,7 +131,7 @@ async def admin_dashboard(request: Request):
     data = admin_manager.dashboard()
     return {"success": True, "message": "Dashboard data retrieved successfully", "data":data}
 
-# Route triggering data execution
+
 @app.post(f"{settings.API_VERSION}/admin/knowledgebase/ingest")
 async def trigger_ingestion(request: Request, background_tasks: BackgroundTasks):
     """
@@ -307,7 +309,6 @@ async def get_knowledge_source_metadata(request: Request):
     }
 
 
-# List knowledge-base chunks for one document
 @app.post(f"{settings.API_VERSION}/admin/knowledgebase/chunks")
 async def get_knowledgebase_list(request: Request):
     """Return paginated chunks for one knowledge-base document."""
@@ -413,7 +414,7 @@ async def get_user_sessions(request: Request):
 
 @app.post(f"{settings.API_VERSION}/admin/contracts")
 async def get_admin_contracts(request: Request):
-    """Return paginated contract/document metadata for administrators."""
+    """Return paginated contract/document metadata for contract documents."""
     if not admin_manager.authenticate_request(request):
         return {"success": False, "message": "Unauthorized request"}
 
@@ -541,6 +542,96 @@ async def get_admin_contract_vectors(request: Request):
         "total": total,
         "total_pages": (total + limit - 1) // limit,
         "rows": rows,
+    }
+
+
+@app.post(f"{settings.API_VERSION}/admin/llm-provider/api-key")
+async def update_llm_provider_api_key(request: Request):
+    """Update the API key for an Ollama or Groq provider."""
+    if not admin_manager.authenticate_request(request):
+        return {"success": False, "message": "Unauthorized request"}
+
+    try:
+        payload = await request.json()
+    except Exception:
+        return {"success": False, "message": "Request body must be valid JSON."}
+
+    if not isinstance(payload, dict):
+        return {"success": False, "message": "Request body must be a JSON object."}
+
+    provider_id = payload.get("id")
+    provider_name = payload.get("name")
+    api_key = payload.get("api_key")
+
+    if isinstance(provider_id, bool) or (provider_id is not None and (not isinstance(provider_id, int) or provider_id < 1)):
+        return {"success": False, "message": "id must be a positive integer when provided."}
+    if provider_id is None:
+        if not isinstance(provider_name, str) or not provider_name.strip():
+            return {"success": False, "message": "id or name is required."}
+        provider_name = provider_name.strip()
+    if not isinstance(api_key, str):
+        return {"success": False, "message": "api_key is required and must be a string."}
+
+    try:
+        provider = admin_manager.update_llm_provider_api_key(
+            provider_id=provider_id,
+            name=provider_name,
+            api_key=api_key,
+        )
+    except Exception as exc:
+        logger.exception("Failed to update LLM provider API key")
+        return {"success": False, "message": "Failed to update LLM provider API key", "error": str(exc)}
+
+    if provider is None:
+        return {"success": False, "message": "LLM provider not found."}
+
+    return {
+        "success": True,
+        "message": "LLM provider API key updated successfully.",
+        "data": provider,
+    }
+
+
+@app.post(f"{settings.API_VERSION}/admin/llm-provider/activate")
+async def activate_llm_provider(request: Request):
+    """Activate exactly one LLM provider and deactivate all others."""
+    if not admin_manager.authenticate_request(request):
+        return {"success": False, "message": "Unauthorized request"}
+
+    try:
+        payload = await request.json()
+    except Exception:
+        return {"success": False, "message": "Request body must be valid JSON."}
+
+    if not isinstance(payload, dict):
+        return {"success": False, "message": "Request body must be a JSON object."}
+
+    provider_id = payload.get("id")
+    provider_name = payload.get("name")
+
+    if isinstance(provider_id, bool) or (provider_id is not None and (not isinstance(provider_id, int) or provider_id < 1)):
+        return {"success": False, "message": "id must be a positive integer when provided."}
+    if provider_id is None:
+        if not isinstance(provider_name, str) or not provider_name.strip():
+            return {"success": False, "message": "id or name is required."}
+        provider_name = provider_name.strip()
+
+    try:
+        provider = admin_manager.activate_llm_provider(
+            provider_id=provider_id,
+            name=provider_name,
+        )
+    except Exception as exc:
+        logger.exception("Failed to activate LLM provider")
+        return {"success": False, "message": "Failed to activate LLM provider", "error": str(exc)}
+
+    if provider is None:
+        return {"success": False, "message": "LLM provider not found."}
+
+    return {
+        "success": True,
+        "message": f"LLM provider '{provider['name']}' activated successfully.",
+        "data": provider,
     }
 
 
@@ -683,7 +774,8 @@ def get_file_list(
         request: Request,
         user_agent: str = Header(None)
     ):
-    session_id = db_manager.get_or_create_session(request.client.host, user_agent)
+    """Return uploaded document list to choose for analysing."""
+    session_id = db_manager.get_or_create_session(request.headers.get("x-forwarded-for", request.client.host), user_agent)
     doc_list = db_manager.get_documents_by_session(session_id) 
     existing_docs = []
     if doc_list:
@@ -708,7 +800,7 @@ def get_file_list(
         "doc_list": existing_docs
     }
 
-# Get document content by document_id and page number
+
 @app.get(f"{settings.API_VERSION}/doc-content/{{document_id}}")
 def get_doc_content(
         request: Request,
@@ -716,6 +808,7 @@ def get_doc_content(
         page: int = Query(1, ge=1),
         user_agent: str = Header(None),
     ):
+    """Return the content for asked document by document ID."""
     doc_record = db_manager.get_document(document_id)
     if not doc_record:
         return {"success":False, "message": "Document not found"}
@@ -730,7 +823,7 @@ def get_doc_content(
     
     return {"success":True, "document_id": document_id, "content": page_text, "message": "Content fetched successfully"}
     
-# Upload new document and trigger ingestion pipeline    
+
 @app.post(f"{settings.API_VERSION}/upload")
 async def upload_document(
         request: Request,
@@ -738,11 +831,8 @@ async def upload_document(
         document: UploadFile = File(...),
         user_agent: str = Header(None),
     ):
-    ai_model = request.headers.get("ai-model", "")
-    session_id = db_manager.get_or_create_session(request.client.host, user_agent)
-    if ai_model:
-        db_manager.update_session_model(session_id, ai_model)
-        
+    """Uploads the new contract document and save metadata and chunks for it."""
+    session_id = db_manager.get_or_create_session(request.headers.get("x-forwarded-for", request.client.host), user_agent)
     timestamp_prefix = str(int(time.time()))
     unique_filename = f"{timestamp_prefix}_{document.filename}"
     target_file_path = os.path.join(settings.UPLOAD_DIR, unique_filename)
@@ -757,7 +847,7 @@ async def upload_document(
         os.remove(target_file_path)
         return {"success": False, "error": "Uploaded document has no readable content"}
 
-    doc_validation_result = validate_document(doc_meta=doc_meta, ai_model=ai_model)
+    doc_validation_result = validate_document(doc_meta=doc_meta)
     if not doc_validation_result.is_contract:
         os.remove(target_file_path)
         return {
@@ -779,19 +869,20 @@ async def upload_document(
         "file_path": target_file_path
     }
 
-# Analyze uploaded document (contract document) and return report
+
 @app.post(f"{settings.API_VERSION}/analyze")
 async def get_my_docs(
     request: Request,
     user_agent: str = Header(None),
     stream: bool = Query(False, description="Enable Server-Sent Events output for browser clients."),
 ):
+    """Analyze contract document against knowledgebase. Return citation in streamed response"""
     try:
         payload = await request.json()
     except Exception:
         payload = {}
 
-    session_id = db_manager.get_or_create_session(request.client.host, user_agent)
+    session_id = db_manager.get_or_create_session(request.headers.get("x-forwarded-for", request.client.host), user_agent)
     document_id = payload.get("document_id")
     if not document_id:
         return {"success": False, "message": "document_id is required in request body."}
@@ -850,7 +941,7 @@ async def get_my_docs(
         loop.call_soon_threadsafe(queue.put_nowait, event)
 
     def run_pipeline():        
-        # progress_callback(data)
+        
         return analyze_contract(
             doc_record['collection_name'],
             doc_record['document_id'],
@@ -888,14 +979,15 @@ async def get_my_docs(
 
     return StreamingResponse(event_stream(), media_type="text/event-stream")
 
-# Apply recommended remediations to the document and return a report    
+
 @app.post(f"{settings.API_VERSION}/apply_remidiation")
 async def apply_recommended_remidiations(
     request: Request,
     user_agent: str = Header(None),
 ):
+    """Apply recommended remediations to the document and return a report"""
     payload = await request.json()
-    session_id = db_manager.get_or_create_session(request.client.host, user_agent)
+    session_id = db_manager.get_or_create_session(request.headers.get("x-forwarded-for", request.client.host), user_agent)
     ai_model = request.headers.get("ai-model", "")
     document_id = payload.get("document_id")
     patches = payload.get("patches")
@@ -941,12 +1033,13 @@ async def download_with_applied_remediations(
     request: Request,
     user_agent: str = Header(None),
 ):
+    """Regenerate the contract document by applying suggestion provided by LLM"""
     try:
         payload = await request.json()
     except Exception:
         return {"success": False, "message": "Request body must be valid JSON."}
 
-    session_id = db_manager.get_or_create_session(request.client.host, user_agent)
+    session_id = db_manager.get_or_create_session(request.headers.get("x-forwarded-for", request.client.host), user_agent)
     document_id = payload.get("document_id")
     patches = payload.get("patches")
     
@@ -1003,12 +1096,13 @@ async def cancel_activity(
     request: Request,
     user_agent: str = Header(None),
 ):
+    """Stops the analysing process of contract document in API /analyze"""
     try:
         payload = await request.json()
     except Exception:
         return {"success": False, "message": "Request body must be valid JSON."}
 
-    session_id = db_manager.get_or_create_session(request.client.host, user_agent)
+    session_id = db_manager.get_or_create_session(request.headers.get("x-forwarded-for", request.client.host), user_agent)
     document_id = payload.get("document_id")
     activity = payload.get("activity")
     if not document_id:
@@ -1032,7 +1126,8 @@ async def get_models(
     request: Request,
     user_agent: str = Header(None),
 ):
-    session_id = db_manager.get_or_create_session(request.client.host, user_agent)
+    """Returns the list of AI models that are available in current active LLM provider"""
+    session_id = db_manager.get_or_create_session(request.headers.get("x-forwarded-for", request.client.host), user_agent)
     selected_model = db_manager.get_session_model(session_id)
     llm_manager = LLMManager()
     available_models = llm_manager.get_available_models() 
@@ -1060,7 +1155,8 @@ async def set_model(
     request: Request,
     user_agent: str = Header(None),
 ):
-    session_id = db_manager.get_or_create_session(request.client.host, user_agent)
+    """Update/Set the current active AI model that is being used by current active LLM provider"""
+    session_id = db_manager.get_or_create_session(request.headers.get("x-forwarded-for", request.client.host), user_agent)
     try:
         payload = await request.json()
     except Exception:

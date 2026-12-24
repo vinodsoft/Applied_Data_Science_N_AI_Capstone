@@ -58,7 +58,7 @@ def build_validator_prompt(full_text: str): #  -> str
     {tail}
     """
 
-def validate_document(doc_meta: list[dict] | None = None, ai_model: str | None = None) -> DocumentValidationResult:
+def validate_document(doc_meta: list[dict] | None = None) -> DocumentValidationResult:
     
     full_text = "\n".join(
         str(page.get("text", "")).strip()
@@ -101,9 +101,9 @@ def validate_document(doc_meta: list[dict] | None = None, ai_model: str | None =
         or extra text.
         """,
     }
-    if ai_model:
-        llmManager.model = ai_model
-        
+    
+    llmManager.refresh_active_llm_provider()    
+    
     llm_response = llmManager.generate_json_response(
         system_prompt,
         prompt,

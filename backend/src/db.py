@@ -160,6 +160,53 @@ class DataManager:
                 )
 
             cur.execute('''
+                CREATE TABLE IF NOT EXISTS llm_provider (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    name TEXT NOT NULL UNIQUE,
+                    base_url TEXT,
+                    api_key TEXT,
+                    default_model TEXT,
+                    status INTEGER NOT NULL DEFAULT 0 CHECK (status IN (0, 1))
+                )
+            ''')
+
+            ollama_provider = {
+                "name": "ollama",
+                "base_url": os.getenv("OLLAMA_BASE_URL", "http://localhost:11434/v1"),
+                "api_key": os.getenv("OLLAMA_API_KEY", "ollama"),
+                "default_model": os.getenv("OLLAMA_DEFAULT_MODEL"),
+                "status": 1,
+            }
+            groq_provider = {
+                "name": "groq",
+                "base_url": os.getenv("GROQ_BASE_URL", "https://api.groq.com/openai/v1"),
+                "api_key": os.getenv("GROQ_API_KEY"),
+                "default_model": os.getenv("GROQ_DEFAULT_MODEL"),
+                "status": 0,
+            }
+
+            for provider in (ollama_provider, groq_provider):
+                cur.execute(
+                    "SELECT id FROM llm_provider WHERE name = ?",
+                    (provider["name"],),
+                )
+                if cur.fetchone() is None:
+                    cur.execute(
+                        """
+                        INSERT INTO llm_provider (
+                            name, base_url, api_key, default_model, status
+                        ) VALUES (?, ?, ?, ?, ?)
+                        """,
+                        (
+                            provider["name"],
+                            provider["base_url"],
+                            provider["api_key"],
+                            provider["default_model"],
+                            provider["status"],
+                        ),
+                    )
+
+            cur.execute('''
                 CREATE TABLE IF NOT EXISTS contract_chunks (
                     document_id TEXT NOT NULL,
                     chunk_id TEXT NOT NULL,
@@ -178,6 +225,111 @@ class DataManager:
             ''')
             
             self.sql_conn.commit()
+
+    def get_active_llm_provider(self):
+        """Return the provider marked active, or Ollama as a safe fallback."""
+        with self._cursor() as cur:
+            cur.execute(
+                """
+                SELECT id, name, base_url, api_key, default_model, status
+                FROM llm_provider
+                WHERE status = 1
+                ORDER BY id ASC
+                LIMIT 1
+                """
+            )
+            row = cur.fetchone()
+            if row is not None:
+                return dict(row)
+
+            cur.execute(
+                """
+                SELECT id, name, base_url, api_key, default_model, status
+                FROM llm_provider
+                WHERE name = 'ollama'
+                LIMIT 1
+                """
+            )
+            row = cur.fetchone()
+            if row is not None:
+                return dict(row)
+
+        return {
+            "id": None,
+            "name": "ollama",
+            "base_url": os.getenv("OLLAMA_BASE_URL", "http://localhost:11434/v1"),
+            "api_key": os.getenv("OLLAMA_API_KEY", "ollama"),
+            "default_model": os.getenv("OLLAMA_DEFAULT_MODEL"),
+            "status": 1,
+        }
+
+    def get_llm_providers(self):
+        """Return all configured LLM providers."""
+        with self._cursor() as cur:
+            cur.execute(
+                """
+                SELECT id, name, base_url, api_key, default_model, status
+                FROM llm_provider
+                ORDER BY id ASC
+                """
+            )
+            return [dict(row) for row in cur.fetchall()]
+
+    def update_llm_provider_api_key(self, provider_id: int = None, name: str = None, api_key: str = None):
+        """Update a provider API key and return the provider record."""
+        if provider_id is not None:
+            lookup_sql = "SELECT id, name, base_url, api_key, default_model, status FROM llm_provider WHERE id = ?"
+            lookup_value = provider_id
+        elif name:
+            lookup_sql = "SELECT id, name, base_url, api_key, default_model, status FROM llm_provider WHERE name = ? COLLATE NOCASE"
+            lookup_value = name.strip()
+        else:
+            return None
+
+        with self._cursor() as cur:
+            cur.execute(lookup_sql, (lookup_value,))
+            row = cur.fetchone()
+            if row is None:
+                return None
+
+            cur.execute(
+                "UPDATE llm_provider SET api_key = ? WHERE id = ?",
+                (api_key, row["id"]),
+            )
+            self.sql_conn.commit()
+
+            cur.execute(
+                "SELECT id, name, base_url, api_key, default_model, status FROM llm_provider WHERE id = ?",
+                (row["id"],),
+            )
+            return dict(cur.fetchone())
+
+    def activate_llm_provider(self, provider_id: int = None, name: str = None):
+        """Activate exactly one provider and deactivate every other provider."""
+        if provider_id is not None:
+            lookup_sql = "SELECT id, name, base_url, api_key, default_model, status FROM llm_provider WHERE id = ?"
+            lookup_value = provider_id
+        elif name:
+            lookup_sql = "SELECT id, name, base_url, api_key, default_model, status FROM llm_provider WHERE name = ? COLLATE NOCASE"
+            lookup_value = name.strip()
+        else:
+            return None
+
+        with self._cursor() as cur:
+            cur.execute(lookup_sql, (lookup_value,))
+            row = cur.fetchone()
+            if row is None:
+                return None
+
+            cur.execute("UPDATE llm_provider SET status = 0")
+            cur.execute("UPDATE llm_provider SET status = 1 WHERE id = ?", (row["id"],))
+            self.sql_conn.commit()
+
+            cur.execute(
+                "SELECT id, name, base_url, api_key, default_model, status FROM llm_provider WHERE id = ?",
+                (row["id"],),
+            )
+            return dict(cur.fetchone())
 
     @staticmethod
     def hash_password(password: str) -> str:

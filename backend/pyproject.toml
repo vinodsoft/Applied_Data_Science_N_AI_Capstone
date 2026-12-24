@@ -3,7 +3,7 @@ name = "legal-ai-assistant"
 version = "0.1.0"
 description = ""
 authors = [
-    {name = "Vinod Kumar",email = "vinod.kumar@sansoftwares.com"}
+    {name = "Vinod Kumar",email = "vinodkumarnsvk@gmail.com"}
 ]
 readme = "README.md"
 requires-python = ">=3.12"

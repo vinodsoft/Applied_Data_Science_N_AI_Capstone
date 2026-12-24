@@ -13,9 +13,9 @@ class EmbeddingManager:
 
         if cls._model is None or cls._model_name != model_name:
             try:
-                cls._model = SentenceTransformer(model_name, local_files_only=True)
+                cls._model = SentenceTransformer(model_name, local_files_only=True, device="cpu")
             except OSError:
-                cls._model = SentenceTransformer(model_name)
+                cls._model = SentenceTransformer(model_name, device="cpu")
             cls._model_name = model_name
 
         return cls._model

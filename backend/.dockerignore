@@ -1,0 +1,11 @@
+.venv/
+__pycache__/
+*.py[cod]
+.env
+.git/
+logs/
+data/embedding/
+data/processed/
+data/sqlitedb/
+data/uploads/
+data/vectordb/
