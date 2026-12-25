@@ -87,9 +87,10 @@ const getDocumentPageText = (payload: unknown): string => {
  
 interface LeftPanelProps {
     onSelectionChange?: (docId: string | null) => void;
+    onBeforeSelection?: () => void;
 }
 
-export function LeftPanel({ onSelectionChange }: LeftPanelProps) { 
+export function LeftPanel({ onSelectionChange, onBeforeSelection }: LeftPanelProps) {
    
    const [activeView, setActiveView] = useState("raw");
    const [docList, setDocList] = useState<Array<Document>>(document_list);
@@ -150,6 +151,7 @@ export function LeftPanel({ onSelectionChange }: LeftPanelProps) {
    const handleDocumentSelection = useCallback((document_id:string | null) => {
          
        if (!document_id || document_id == 'None') {
+           onBeforeSelection?.();
            setSelectedDocId(null);
            setCurrentPage(1);
            setTotalPages(1);
@@ -161,6 +163,7 @@ export function LeftPanel({ onSelectionChange }: LeftPanelProps) {
        const doc = docList.find((i) => i.document_id == document_id);
        console.log('handleDocumentSelection', doc);
        if(doc) {
+           onBeforeSelection?.();
            setSelectedDocId(doc.document_id);
            onSelectionChange?.(doc.document_id);
            const nextTotalPages = Math.max(Number(doc.page_count ?? 1), 1);
@@ -187,7 +190,7 @@ export function LeftPanel({ onSelectionChange }: LeftPanelProps) {
 
            void loadDocumentPage(doc.document_id, 1);
        }
-   }, [clearDocumentUrl, docList, fetchDocumentFileRequest, loadDocumentPage, onSelectionChange]);
+   }, [clearDocumentUrl, docList, fetchDocumentFileRequest, loadDocumentPage, onBeforeSelection, onSelectionChange]);
 
    const handlePageChange = useCallback((nextPage: number) => {
        if (!selectedDocId) {

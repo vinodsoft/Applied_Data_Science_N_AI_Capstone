@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import type { SyntheticEvent } from 'react';
-import { EyeIcon, EyeOffIcon, ScaleIcon, UserRound, X, KeyRound } from 'lucide-react';
+import { EyeIcon, EyeOffIcon, UserRound, X, KeyRound } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import {
   InputGroup,
@@ -65,8 +65,8 @@ export function LoginDialog({ open, onOpenChange, onLoginSuccess }: LoginDialogP
               <div className="flex items-start justify-between gap-4">
                 <DialogHeader className="gap-1">
                   <div className="mb-1 flex items-center gap-2 text-indigo-600">
-                    <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-indigo-50 ring-1 ring-indigo-100">
-                      <ScaleIcon className="h-5 w-5" />
+                    <div className="flex h-9 w-9 items-center justify-center rounded-lg">
+                      <img src="/favicon-48x48.svg" />
                     </div>
                     <span className="text-[16px] font-bold">Admin Account Login</span>
                     {/* <span className="text-base font-bold text-slate-900">Legal AI Assistant</span> */}

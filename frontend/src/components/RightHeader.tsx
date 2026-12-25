@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import LegalReasoningPopover, { type Message } from "./LegalReasoningPopover";
 import { ComplianceReportDialog } from "./ComplianceReportDialog";
 import { Button } from "@/components/ui/button";
@@ -13,6 +13,8 @@ interface RightHeaderProps {
   onCounterChange: (counter: Counter) => void;
   onCitation: (message: CitationPayload) => void;
   onAnalysisStart: () => void;
+  onRegisterAnalysisCancel: (cancel: () => void) => void;
+  onRegisterSelectionReset: (reset: () => void) => void;
 }
 
 export type Counter = "all" | "highRisk" | "medium" | "low" | "none";
@@ -48,7 +50,7 @@ const getCitationSeverity = (citation: CitationPayload): "high" | "medium" | "lo
   return null;
 };
 
-export function RightHeader({ selectedDocumentId, onCounterChange, onCitation, onAnalysisStart }: RightHeaderProps) {
+export function RightHeader({ selectedDocumentId, onCounterChange, onCitation, onAnalysisStart, onRegisterAnalysisCancel, onRegisterSelectionReset }: RightHeaderProps) {
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [selectedCounter, setSelectedCounter] = useState<Counter>("all");
   const [messages, setMessages] = useState<Message[]>([]);
@@ -66,6 +68,44 @@ export function RightHeader({ selectedDocumentId, onCounterChange, onCitation, o
   const analyzeAbortControllerRef = useRef<AbortController | null>(null);
   const isInProcess = Boolean(selectedDocumentId) && isAnalyzing;
   const counts = citationCounts;
+
+  const handleStopAnalyze = useCallback(async () => {
+    const abortController = analyzeAbortControllerRef.current;
+    if (!selectedDocumentId || !abortController || abortController.signal.aborted) {
+      return;
+    }
+
+    abortController.abort();
+
+    try {
+      await FileService.stopActivity({
+        document_id: selectedDocumentId,
+        activity: "analyse",
+      });
+    } catch (error) {
+      console.error("Failed to stop analysis", error);
+    }
+  }, [selectedDocumentId]);
+
+  useEffect(() => {
+    onRegisterAnalysisCancel(() => {
+      void handleStopAnalyze();
+    });
+    return () => onRegisterAnalysisCancel(() => {});
+  }, [handleStopAnalyze, onRegisterAnalysisCancel]);
+
+  const resetMatrixCounters = useCallback(() => {
+    citationIdsRef.current.clear();
+    setCitationCounts({ all: 0, highRisk: 0, medium: 0, low: 0, none: 0 });
+    setBurstCounters({ all: 0, highRisk: 0, medium: 0, low: 0, none: 0 });
+    setSelectedCounter("all");
+    onCounterChange("all");
+  }, [onCounterChange]);
+
+  useEffect(() => {
+    onRegisterSelectionReset(resetMatrixCounters);
+    return () => onRegisterSelectionReset(() => {});
+  }, [onRegisterSelectionReset, resetMatrixCounters]);
 
   const handleAnalyze = async () => {
     if (!selectedDocumentId) {
@@ -175,21 +215,6 @@ export function RightHeader({ selectedDocumentId, onCounterChange, onCitation, o
       }
       setIsAnalyzing(false);
       setMessages([]);
-    }
-  };
-
-  const handleStopAnalyze = async () => {
-    if (!selectedDocumentId) return;
-
-    analyzeAbortControllerRef.current?.abort();
-
-    try {
-      await FileService.stopActivity({
-        document_id: selectedDocumentId,
-        activity: "analyse",
-      });
-    } catch (error) {
-      console.error("Failed to stop analysis", error);
     }
   };
 

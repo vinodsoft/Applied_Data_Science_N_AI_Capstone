@@ -1,4 +1,4 @@
-import { LogInIcon, LogOutIcon, ScaleIcon } from 'lucide-react';
+import { LogInIcon, LogOutIcon} from 'lucide-react';
 import { UploadDocumentForm } from './UploadDocumentForm';
 import { Button } from './ui/button';
 
@@ -13,8 +13,8 @@ export function Header({ currentView, onLoginClick, onLogout }: HeaderProps) {
     <header className="z-30 flex h-10 shrink-0 items-center justify-between border-b border-slate-200 bg-white px-5">
       <div className="flex flex-row items-center justify-between gap-2">
         <div className="flex items-center gap-2">
-          <span> <ScaleIcon /> </span>
-          <span className="text-xl font-bold tracking-tight text-black">Legal AI Assistant</span>
+          <span> <img src="/favicon-32x32.svg" /> </span>
+          <span className="text-xl font-bold tracking-tight text-indigo-600">LexAudit <small className="text-slate-600 font-normal text-sm">( Contract Document Analyser )</small></span> 
         </div>
       </div>
       <div className="flex items-center gap-2">

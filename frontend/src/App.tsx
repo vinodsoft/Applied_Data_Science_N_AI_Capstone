@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import { Header } from '@/components/Header';
 import { LeftPanel } from '@/components/LeftPanel';
 import { RightPanel } from '@/components/RightPanel';
@@ -13,6 +13,14 @@ export default function App() {
   const [selectedCounter, setSelectedCounter] = useState<Counter>('all');
   const [citations, setCitations] = useState<CitationPayload[]>([]);
   const [selectedPatches, setSelectedPatches] = useState<Record<string, boolean>>({});
+  const cancelAnalysisRef = useRef<() => void>(() => {});
+  const resetMatrixCountersRef = useRef<() => void>(() => {});
+  const registerAnalysisCancel = useCallback((cancel: () => void) => {
+    cancelAnalysisRef.current = cancel;
+  }, []);
+  const registerSelectionReset = useCallback((reset: () => void) => {
+    resetMatrixCountersRef.current = reset;
+  }, []);
   const [isLoginOpen, setIsLoginOpen] = useState(false);
   const [currentView, setCurrentView] = useState<'workspace' | 'dashboard'>(() =>
     localStorage.getItem('token') ? 'dashboard' : 'workspace',
@@ -60,10 +68,18 @@ export default function App() {
       ) : (
       <main className="flex min-h-0 flex-1 overflow-hidden animate-in fade-in-0 duration-300">
         <section className="flex w-[50%] min-w-[360px] flex-col overflow-hidden border-r border-slate-200 bg-slate-50/70">
-          <LeftPanel onSelectionChange={(documentId) => {
-            setSelectedDocumentId(documentId);
-            setSelectedPatches({});
-          }} />
+          <LeftPanel
+            onBeforeSelection={() => {
+              cancelAnalysisRef.current();
+              resetMatrixCountersRef.current();
+            }}
+            onSelectionChange={(documentId) => {
+              setSelectedDocumentId(documentId);
+              setSelectedCounter('all');
+              setCitations([]);
+              setSelectedPatches({});
+            }}
+          />
         </section>
         <section className="flex w-[50%] flex-col overflow-hidden bg-slate-100/50">
           <RightHeader
@@ -78,6 +94,8 @@ export default function App() {
               setCitations([]);
               setSelectedPatches({});
             }}
+            onRegisterAnalysisCancel={registerAnalysisCancel}
+            onRegisterSelectionReset={registerSelectionReset}
           />
           <RightPanel
             selectedDocumentId={selectedDocumentId}

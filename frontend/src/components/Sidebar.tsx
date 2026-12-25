@@ -4,7 +4,6 @@ import {
   Users,
   FileText,
   UserCog,
-  ScaleIcon,
   UserRound,
 } from 'lucide-react';
 import {
@@ -54,11 +53,11 @@ function CollapsedSidebarContent({ adminName, activeMenu, onMenuChange }: Sideba
   return (
     <>
       <SidebarHeader>
-        <div className={cn('flex items-center py-2', collapsed ? 'justify-center px-0' : 'gap-2 px-1')}>
-          <span className="flex size-8 items-center justify-center rounded-md bg-slate-900 text-white">
-            <ScaleIcon className="size-4" />
+        <div className={cn('flex items-center', collapsed ? 'justify-center px-0' : 'gap-1 px-1')}>
+          <span className="flex size-8 items-center justify-center">
+            <span> <img src="/favicon-48x48.svg" /> </span>
           </span>
-          {!collapsed && <span className="font-semibold tracking-tight text-slate-950">Legal AI Assistant</span>}
+          {!collapsed && <span className="font-semibold tracking-tight text-slate-950">LexAudit</span>}
         </div>
       </SidebarHeader>
       <SidebarContent>
