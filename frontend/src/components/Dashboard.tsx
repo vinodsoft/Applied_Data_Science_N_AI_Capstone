@@ -45,7 +45,7 @@ export function Dashboard({ adminName }: DashboardProps) {
   }[activeMenu];
 
   return (
-    <SidebarProvider className="h-full min-h-0 flex-1 transition-all duration-300 ease-out animate-in fade-in-0">
+    <SidebarProvider className="h-full min-h-0 flex-1 flex-col transition-all duration-300 ease-out animate-in fade-in-0 md:flex-row">
       <Sidebar
         adminName={adminName}
         activeMenu={activeMenu}
@@ -53,8 +53,8 @@ export function Dashboard({ adminName }: DashboardProps) {
       />
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
         <AdminHeader selectedMenu={menuLabels[activeMenu]} />
-        <main className="min-h-0 flex-1 overflow-hidden bg-slate-100 px-6 py-3">
-          <div className="mx-auto h-full max-w-8xl">
+        <main className="min-h-0 flex-1 overflow-y-auto bg-slate-100 px-3 py-3 sm:px-6 md:overflow-hidden">
+          <div className="mx-auto min-h-full max-w-8xl md:h-full md:overflow-y-auto">
             {activeContent}
           </div>
         </main>

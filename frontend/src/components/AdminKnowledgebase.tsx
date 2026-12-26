@@ -286,7 +286,7 @@ export function AdminKnowledgebase() {
       {error && (
         <p className="rounded-lg border border-red-200 bg-red-50 px-4 py-2 text-sm text-red-700">{error}</p>
       )}
-      <div className="flex flex-row items-center justify-between gap-4 rounded-lg border border-slate-200 bg-white px-4 py-3">
+      <div className="flex flex-col items-stretch justify-between gap-3 rounded-lg border border-slate-200 bg-white px-3 py-3 sm:flex-row sm:items-center sm:gap-4 sm:px-4">
         <div className="flex min-w-0 flex-1 items-center gap-2">
           {isIngesting && (
             <LoaderCircle

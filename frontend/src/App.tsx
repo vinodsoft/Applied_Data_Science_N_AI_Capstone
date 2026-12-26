@@ -1,4 +1,5 @@
 import { useCallback, useMemo, useRef, useState } from 'react';
+import { ChevronDown } from 'lucide-react';
 import { Header } from '@/components/Header';
 import { LeftPanel } from '@/components/LeftPanel';
 import { RightPanel } from '@/components/RightPanel';
@@ -22,6 +23,7 @@ export default function App() {
     resetMatrixCountersRef.current = reset;
   }, []);
   const [isLoginOpen, setIsLoginOpen] = useState(false);
+  const [isDocumentPanelOpen, setIsDocumentPanelOpen] = useState(true);
   const [currentView, setCurrentView] = useState<'workspace' | 'dashboard'>(() =>
     localStorage.getItem('token') ? 'dashboard' : 'workspace',
   );
@@ -66,22 +68,42 @@ export default function App() {
       {currentView === 'dashboard' ? (
         <Dashboard adminName={adminName} onLogout={handleLogout} />
       ) : (
-      <main className="flex min-h-0 flex-1 overflow-hidden animate-in fade-in-0 duration-300">
-        <section className="flex w-[50%] min-w-[360px] flex-col overflow-hidden border-r border-slate-200 bg-slate-50/70">
-          <LeftPanel
-            onBeforeSelection={() => {
-              cancelAnalysisRef.current();
-              resetMatrixCountersRef.current();
-            }}
-            onSelectionChange={(documentId) => {
-              setSelectedDocumentId(documentId);
-              setSelectedCounter('all');
-              setCitations([]);
-              setSelectedPatches({});
-            }}
-          />
+      <main className="flex min-h-0 flex-1 flex-col overflow-hidden animate-in fade-in-0 duration-300 md:flex-row">
+        <section className="flex w-full min-w-0 shrink-0 flex-col overflow-hidden border-b border-slate-200 bg-slate-50/70 md:w-1/2 md:min-w-[360px] md:border-b-0 md:border-r">
+          <button
+            type="button"
+            className="flex h-10 shrink-0 items-center justify-between bg-white px-3 text-sm font-semibold text-slate-700 md:hidden"
+            aria-expanded={isDocumentPanelOpen}
+            aria-controls="document-selection-panel"
+            onClick={() => setIsDocumentPanelOpen((isOpen) => !isOpen)}
+          >
+            <span>Document selection</span>
+            <ChevronDown
+              className={`size-4 transition-transform duration-300 ${isDocumentPanelOpen ? 'rotate-180' : ''}`}
+              aria-hidden="true"
+            />
+          </button>
+          <div
+            id="document-selection-panel"
+            className={`overflow-hidden transition-[height,opacity] duration-300 ease-in-out md:h-auto md:min-h-0 md:flex-1 md:opacity-100 ${
+              isDocumentPanelOpen ? 'h-[40vh] opacity-100' : 'h-0 opacity-0'
+            }`}
+          >
+            <LeftPanel
+              onBeforeSelection={() => {
+                cancelAnalysisRef.current();
+                resetMatrixCountersRef.current();
+              }}
+              onSelectionChange={(documentId) => {
+                setSelectedDocumentId(documentId);
+                setSelectedCounter('all');
+                setCitations([]);
+                setSelectedPatches({});
+              }}
+            />
+          </div>
         </section>
-        <section className="flex w-[50%] flex-col overflow-hidden bg-slate-100/50">
+        <section className="flex min-h-0 flex-1 flex-col overflow-hidden bg-slate-100/50 md:w-1/2">
           <RightHeader
             selectedDocumentId={selectedDocumentId}
             onCounterChange={setSelectedCounter}

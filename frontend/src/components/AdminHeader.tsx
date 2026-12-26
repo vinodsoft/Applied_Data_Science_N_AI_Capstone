@@ -36,12 +36,13 @@ export function AdminHeader({ selectedMenu }: AdminHeaderProps) {
   };
 
   return (
-    <header className="flex h-14 shrink-0 items-center justify-between border-b border-slate-200 bg-white px-4">
-      <div className="flex items-center gap-3">
+    <header className="flex h-12 shrink-0 items-center justify-between border-b border-slate-200 bg-white px-2 sm:h-14 sm:px-4">
+      <div className="flex min-w-0 items-center gap-2 sm:gap-3">
         <Button
           type="button"
           size="icon"
           variant="ghost"
+          className="hidden md:inline-flex"
           aria-label={state === 'expanded' ? 'Collapse sidebar' : 'Expand sidebar'}
           title={state === 'expanded' ? 'Collapse sidebar' : 'Expand sidebar'}
           onClick={toggleSidebar}
@@ -51,11 +52,11 @@ export function AdminHeader({ selectedMenu }: AdminHeaderProps) {
         <Breadcrumb>
           <BreadcrumbList>
             <BreadcrumbItem>
-              <BreadcrumbPage>Administration</BreadcrumbPage>
+              <BreadcrumbPage className="hidden sm:inline">Administration</BreadcrumbPage>
             </BreadcrumbItem>
-            <BreadcrumbSeparator />
+            <BreadcrumbSeparator className="hidden sm:flex" />
             <BreadcrumbItem>
-              <BreadcrumbPage>{selectedMenu}</BreadcrumbPage>
+              <BreadcrumbPage className="truncate">{selectedMenu}</BreadcrumbPage>
             </BreadcrumbItem>
           </BreadcrumbList>
         </Breadcrumb>

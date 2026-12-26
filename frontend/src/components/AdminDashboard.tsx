@@ -126,7 +126,7 @@ export function AdminDashboard({ adminName, onNavigate }: AdminDashboardProps) {
 
   if (isLoading) {
     return (
-      <section className="space-y-4">
+      <section className="min-h-full space-y-4">
         <Card className="border-0 bg-gradient-to-r from-indigo-100 to-violet-100">
           <CardContent className="py-5">
             <div className="h-5 w-48 animate-pulse rounded bg-indigo-300/70" />
@@ -204,10 +204,10 @@ export function AdminDashboard({ adminName, onNavigate }: AdminDashboardProps) {
   ];
 
   return (
-    <section className="space-y-4">
+    <section className="min-h-full space-y-3 sm:space-y-4">
       <Card className="border-0 bg-gradient-to-r from-indigo-100 to-violet-100">
-        <CardContent className="py-5">
-          <p className="text-lg font-semibold text-slate-800">Welcome, {adminName}.</p>
+        <CardContent className="py-4 sm:py-5">
+          <p className="text-base font-semibold text-slate-800 sm:text-lg">Welcome, {adminName}.</p>
         </CardContent>
       </Card>
 

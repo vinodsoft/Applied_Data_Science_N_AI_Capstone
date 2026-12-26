@@ -75,8 +75,8 @@ export function AdminDataTable<T>({
   const visiblePages = getVisiblePages(pageNumber, totalPages);
 
   return (
-    <section className="flex h-full min-h-0 w-full flex-col gap-3">
-      <div className="flex w-full flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 bg-white px-3 py-2">
+    <section className="flex min-h-[32rem] w-full flex-col gap-3 md:h-full md:min-h-0">
+      <div className="flex w-full flex-col items-stretch justify-between gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 sm:flex-row sm:flex-wrap sm:items-center sm:gap-3">
         <div className="flex items-center gap-2 text-sm text-slate-600">
           <span>Rows per page</span>
           <Select value={String(limit)} onValueChange={(value) => onLimitChange(Number(value))}>
@@ -91,8 +91,8 @@ export function AdminDataTable<T>({
           </Select>
         </div>
 
-        <Pagination className="mx-0 w-auto">
-          <PaginationContent>
+        <Pagination className="mx-0 w-full justify-start overflow-x-auto sm:w-auto sm:justify-center">
+          <PaginationContent className="w-max shrink-0">
             <PaginationItem>
               <PaginationPrevious
                 disabled={isLoading || pageNumber <= 1}
@@ -127,7 +127,7 @@ export function AdminDataTable<T>({
           </PaginationContent>
         </Pagination>
 
-        <p className="text-sm text-slate-500">
+        <p className="text-sm text-slate-500 sm:ml-auto">
           {total > 0 ? `${total} records · Page ${pageNumber} of ${totalPages}` : `Page ${pageNumber}`}
         </p>
       </div>

@@ -10,14 +10,14 @@ interface HeaderProps {
 
 export function Header({ currentView, onLoginClick, onLogout }: HeaderProps) {
   return (
-    <header className="z-30 flex h-10 shrink-0 items-center justify-between border-b border-slate-200 bg-white px-5">
+    <header className="z-30 flex h-10 shrink-0 items-center justify-between border-b border-slate-200 bg-white px-2 sm:px-5">
       <div className="flex flex-row items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <span> <img src="/favicon-32x32.svg" /> </span>
-          <span className="text-xl font-bold tracking-tight text-indigo-600">LexAudit <small className="text-slate-600 font-normal text-sm">( Contract Document Analyser )</small></span> 
+          <span className="text-base font-bold tracking-tight text-indigo-600 sm:text-xl">LexAudit <small className="hidden text-sm font-normal text-slate-600 sm:inline">( Contract Document Analyser )</small></span>
         </div>
       </div>
-      <div className="flex items-center gap-2">
+      <div className="flex shrink-0 items-center gap-2">
         {currentView === 'workspace' ? (
           <>
             <UploadDocumentForm />

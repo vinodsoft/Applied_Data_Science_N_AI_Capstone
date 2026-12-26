@@ -72,7 +72,7 @@ function CollapsedSidebarContent({ adminName, activeMenu, onMenuChange }: Sideba
                 onClick={() => onMenuChange(key)}
               >
                 <Icon className="size-4" />
-                {!collapsed && <span>{label}</span>}
+                <span className={collapsed ? 'md:hidden' : ''}>{label}</span>
               </SidebarMenuButton>
             </SidebarMenuItem>
           ))}

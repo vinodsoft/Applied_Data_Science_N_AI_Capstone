@@ -251,14 +251,14 @@ export function RightHeader({ selectedDocumentId, onCounterChange, onCitation, o
         </div>
       </div>
 
-      <div className="h-12 bg-white border-b border-slate-200 px-6 flex items-center justify-between shrink-0">
-        <div className="flex items-center space-x-3">
+      <div className="h-12 bg-white border-b border-slate-200 px-2 flex items-center justify-between shrink-0 sm:px-6">
+        <div className="hidden items-center space-x-3 sm:flex">
           <span className="text-xs font-bold tracking-wider text-slate-900">
             Compliance Matrix
           </span>
         </div>
 
-        <div className="flex items-center space-x-1.5 text-xs">
+        <div className="min-w-0 flex-1 overflow-x-auto flex items-center space-x-1.5 text-xs">
           <button
             type="button"
             disabled={counts.all === 0}
@@ -266,7 +266,7 @@ export function RightHeader({ selectedDocumentId, onCounterChange, onCitation, o
               setSelectedCounter("all");
               onCounterChange("all");
             }}
-            className={`px-2.5 py-1 rounded-md font-semibold ${
+            className={`shrink-0 whitespace-nowrap px-2.5 py-1 rounded-md font-semibold ${
               counts.all === 0
                 ? "bg-slate-100 text-slate-400 cursor-not-allowed"
                 : selectedCounter === "all"
@@ -288,7 +288,7 @@ export function RightHeader({ selectedDocumentId, onCounterChange, onCitation, o
               setSelectedCounter("highRisk");
               onCounterChange("highRisk");
             }}
-            className={`px-2.5 py-1 rounded-md font-medium ${
+            className={`shrink-0 whitespace-nowrap px-2.5 py-1 rounded-md font-medium ${
               counts.highRisk === 0
                 ? "text-slate-400 cursor-not-allowed"
                 : selectedCounter === "highRisk"
@@ -310,7 +310,7 @@ export function RightHeader({ selectedDocumentId, onCounterChange, onCitation, o
               setSelectedCounter("medium");
               onCounterChange("medium");
             }}
-            className={`px-2.5 py-1 rounded-md font-medium ${
+            className={`shrink-0 whitespace-nowrap px-2.5 py-1 rounded-md font-medium ${
               counts.medium === 0
                 ? "text-slate-400 cursor-not-allowed"
                 : selectedCounter === "medium"
@@ -332,7 +332,7 @@ export function RightHeader({ selectedDocumentId, onCounterChange, onCitation, o
               setSelectedCounter("low");
               onCounterChange("low");
             }}
-            className={`px-2.5 py-1 rounded-md font-medium ${
+            className={`shrink-0 whitespace-nowrap px-2.5 py-1 rounded-md font-medium ${
               counts.low === 0
                 ? "text-slate-400 cursor-not-allowed"
                 : selectedCounter === "low"
@@ -354,7 +354,7 @@ export function RightHeader({ selectedDocumentId, onCounterChange, onCitation, o
               setSelectedCounter("none");
               onCounterChange("none");
             }}
-            className={`px-2.5 py-1 rounded-md font-medium ${
+            className={`shrink-0 whitespace-nowrap px-2.5 py-1 rounded-md font-medium ${
               counts.none === 0
                 ? "text-slate-400 cursor-not-allowed"
                 : selectedCounter === "none"

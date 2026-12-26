@@ -137,7 +137,7 @@ export function UploadDocumentForm() {
   return (
     <>
     <Dialog open={isOpen} onOpenChange={handleDialogChange}>
-      <DialogTrigger render={<Button><PlusIcon/><span>Upload Document</span></Button>} />
+      <DialogTrigger render={<Button aria-label="Upload document" title="Upload document"><PlusIcon/><span className="hidden sm:inline">Upload Document</span></Button>} />
       <DialogPortal>
         <DialogBackdrop />
         <DialogPopup className="overflow-hidden">
