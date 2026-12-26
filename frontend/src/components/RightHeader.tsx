@@ -258,7 +258,7 @@ export function RightHeader({ selectedDocumentId, onCounterChange, onCitation, o
           </span>
         </div>
 
-        <div className="min-w-0 flex-1 overflow-x-auto flex items-center space-x-1.5 text-xs">
+        <div className="min-w-0 flex-1 overflow-x-auto flex items-center space-x-1.5 text-xs lg:justify-end">
           <button
             type="button"
             disabled={counts.all === 0}
