@@ -42,24 +42,24 @@
     />
     <path
       d="M 67.5 81.5 A 36 36 0 0 1 14.5 49.5"
-      stroke="#CBD5E1"
+      stroke="#0EA5E9"
       stroke-width="9"
       stroke-linecap="butt"
     />
     <path
       d="M 36 28 C 34.34 28 33 29.34 33 31 V 67 C 33 68.66 34.34 70 36 70 H 61 C 62.66 70 64 68.66 64 67 V 39 L 53 28 H 36 Z"
-      stroke="#CBD5E1"
+      stroke="#0EA5E9"
       stroke-width="3.8"
       stroke-linejoin="round"
     />
     <path
       d="M 53 28 V 37 C 53 38.1 53.9 39 55 39 H 64"
-      stroke="#CBD5E1"
+      stroke="#0EA5E9"
       stroke-width="3.5"
       stroke-linejoin="round"
     />
-    <line x1="40" y1="43" x2="55" y2="43" stroke="#94A3B8" stroke-width="3.4" stroke-linecap="round"/>
-    <line x1="40" y1="50" x2="55" y2="50" stroke="#94A3B8" stroke-width="3.4" stroke-linecap="round"/>
+    <line x1="40" y1="43" x2="55" y2="43" stroke="#0EA5E9" stroke-width="3.4" stroke-linecap="round"/>
+    <line x1="40" y1="50" x2="55" y2="50" stroke="#0EA5E9" stroke-width="3.4" stroke-linecap="round"/>
   </g>
 
   <path
