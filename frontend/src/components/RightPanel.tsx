@@ -199,7 +199,7 @@ export function RightPanel({
                 <div className="rounded-lg border border-indigo-200 bg-indigo-50/30 p-3.5 w-full">
                   <div className="flex items-center justify-between mb-2">
                     <span className="text-[11px] font-bold tracking-wider text-indigo-900">
-                      Proposed Remidiation Amendment:
+                      Proposed Remediation Amendment:
                     </span>
                   </div>
                   <div className="diff-add text-xs text-left">{issue.recommended_fix}</div>

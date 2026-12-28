@@ -248,7 +248,7 @@ export interface AnalyzeDocumentResponse {
 
 export interface StopActivityRequest {
   document_id: string;
-  activity: 'analyse' | 'apply_remidiation';
+  activity: 'analyse' | 'apply_remediation';
 }
 
 export interface StopActivityResponse {
@@ -705,7 +705,7 @@ export const FileService = {
     payload: ApplyRemediationRequest,
     signal?: AbortSignal,
   ): Promise<AxiosResponse<ApplyRemediationResponse>> => {
-    return apiClient.post<ApplyRemediationResponse>('/apply_remidiation', payload, {
+    return apiClient.post<ApplyRemediationResponse>('/apply_remediation', payload, {
       headers: {
         'Content-Type': 'application/json',
       },

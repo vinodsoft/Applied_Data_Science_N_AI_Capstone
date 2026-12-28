@@ -116,7 +116,7 @@ export function FooterAction({ selectedDocumentId, selectedPatches, anomaliesDet
         try {
             await FileService.stopActivity({
                 document_id: selectedDocumentId,
-                activity: 'apply_remidiation',
+                activity: 'apply_remediation',
             });
         } catch (error) {
             console.error('Failed to stop revised contract generation', error);

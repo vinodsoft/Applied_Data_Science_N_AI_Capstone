@@ -229,7 +229,7 @@ API methods are centralized in [src/services/FileService.ts](src/services/FileSe
 | GET | `/mydocs/{fileName}` | Download a document as a browser blob. |
 | GET | `/doc-content/{documentId}?page={page}` | Retrieve extracted content for a document page. |
 | POST | `/analyze` | Run or stream document analysis; Axios and streaming variants are implemented in `FileService`. |
-| POST | `/apply_remidiation` | Apply selected remediation patches. |
+| POST | `/apply_remediation` | Apply selected remediation patches. |
 | POST | `/apply_download` | Generate the remediated downloadable document. |
 | POST | `/stop` | Stop document analysis or remediation processing. |
 
