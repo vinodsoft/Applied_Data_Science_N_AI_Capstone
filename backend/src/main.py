@@ -980,8 +980,8 @@ async def get_my_docs(
     return StreamingResponse(event_stream(), media_type="text/event-stream")
 
 
-@app.post(f"{settings.API_VERSION}/apply_remidiation")
-async def apply_recommended_remidiations(
+@app.post(f"{settings.API_VERSION}/apply_remediation")
+async def apply_recommended_remediations(
     request: Request,
     user_agent: str = Header(None),
 ):
@@ -999,7 +999,7 @@ async def apply_recommended_remidiations(
     if not doc_record:
         return {"success": False, "message": "Document not found"}
     
-    job_id = f"{session_id}_apply_remidiation_{document_id}"
+    job_id = f"{session_id}_apply_remediation_{document_id}"
         
     if old_event := ACTIVE_CANCEL_EVENTS.get(job_id):
         old_event.set()

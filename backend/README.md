@@ -445,7 +445,7 @@ Main route groups:
   `/admin/llm-provider/api-key`, and `/admin/llm-provider/activate`.
 - Documents: `/api/v1/doclist`, `/doc-content/{document_id}`, `/upload`, and
   `/api/v1/mydocs` plus `/api/v1/files` static mounts.
-- Analysis and export: `/api/v1/analyze`, `/apply_remidiation`,
+- Analysis and export: `/api/v1/analyze`, `/apply_remediation`,
   `/apply_download`, and `/stop`.
 - Model selection: `/api/v1/aimodels` and `/api/v1/set_model`.
 
